@@ -13,5 +13,6 @@
 
 ./tmp/
 /secret.org
-/coverage/
+/coverage/*
+!/coverage/.gitkeep
 /.perspctive

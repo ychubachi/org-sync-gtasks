@@ -106,6 +106,5 @@ file, use [[https://github.com/guard/guard][Guard]]:
 
 #+begin_src sh
   bundle install
-  mkdir -p coverage
   bundle exec guard
 #+end_src
