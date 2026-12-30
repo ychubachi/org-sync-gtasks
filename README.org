@@ -74,3 +74,37 @@ If you use [[https://github.com/conao3/leaf.el][leaf.el]] with straight.el,
 
 * Limitations
 - This package can handle only your default Google Tasks list.
+
+* Development
+
+This project uses [[https://github.com/cask/cask][Cask]] to manage its dependencies.  Install Cask first, then run:
+
+#+begin_src sh
+  make test
+#+end_src
+
+This installs the dependencies into =.cask/=, byte-compiles the package, and runs
+the tests.  Your regular Emacs configuration is not affected.  Note that
+byte-compilation warnings are treated as errors.
+
+Other useful commands:
+
+- =make compile= :: Only check that the package compiles without warnings.
+- =cask exec ert-runner -L .= :: Only run the tests.
+- =cask exec ert-runner -L . -p PATTERN= :: Only run the tests whose names match
+  =PATTERN=.
+- =cask update= :: Update the dependencies.
+- =cask emacs -Q -L . -l org-sync-gtasks.el= :: Start Emacs with the dependencies
+  and this package loaded.
+
+Add runtime dependencies to =Package-Requires= in =org-sync-gtasks.el=, and
+development dependencies to =Cask=.  After changing =Package-Requires=, run
+=cask install= manually because =make= does not detect the change.
+
+To run the tests automatically when you save =org-sync-gtasks.el= or its test
+file, use [[https://github.com/guard/guard][Guard]]:
+
+#+begin_src sh
+  bundle install
+  bundle exec guard
+#+end_src
