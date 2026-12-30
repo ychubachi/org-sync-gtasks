@@ -1,5 +1,7 @@
 ;;; org-sync-gtasks-api.el --- Google Tasks API fuctions -*- lexical-binding: t -*-
 
+(require 'json)
+(require 'url)
 (require 'oauth2)
 (require 'ht)
 
@@ -9,7 +11,17 @@
   :type '(string)
   :group 'org-sync-gtasks)
 
+;; Google no longer accepts "urn:ietf:wg:oauth:2.0:oob", the default of oauth2.el.
+(defcustom org-sync-gtasks-redirect-uri "http://localhost"
+  "The redirect URI used to authorize this package with Google.
+After you allow the access, the browser is redirected to this URI.
+The page itself may fail to load, but its address contains the code
+to enter in the minibuffer."
+  :type 'string
+  :group 'org-sync-gtasks)
+
 (defun org-sync-gtasks--token ()
+  "Return a refreshed OAuth2 token for Google Tasks."
   (let ((token
          (let* ((secret (json-read-file org-sync-gtasks-client-secret-json))
                 (installed (cdr (assq 'installed secret)))
@@ -19,9 +31,27 @@
                 (token-url "https://www.googleapis.com/oauth2/v3/token")
                 (scope "https://www.googleapis.com/auth/tasks"))
            (oauth2-auth-and-store auth-url token-url scope
-                                  client-id client-secret))))
-    (oauth2-refresh-access token) ;; HACK
-    token))
+                                  client-id client-secret
+                                  org-sync-gtasks-redirect-uri))))
+    ;; `oauth2-refresh-access' returns nil when it fails.
+    (or (oauth2-refresh-access token)
+        (error "GTasks: Failed to get an access token.  Please try again"))))
+
+(defun org-sync-gtasks--url-retrieve (token url &optional request-method request-data)
+  "Retrieve URL with the access token of TOKEN and return the response buffer.
+REQUEST-METHOD defaults to GET.  REQUEST-DATA is an encoded JSON string."
+  ;; url.el rejects non-ASCII data if any other part of the request is a
+  ;; multibyte string, so make sure that the URL and the token are unibyte.
+  (let ((url (encode-coding-string url 'us-ascii))
+        (url-request-method (or request-method "GET"))
+        (url-request-data request-data)
+        (url-request-extra-headers
+         `(("Authorization" . ,(encode-coding-string
+                                (concat "Bearer " (oauth2-token-access-token token))
+                                'us-ascii))
+           ("Content-Type" . "application/json"))))
+    (or (url-retrieve-synchronously url t)
+        (error "GTasks: No response from %s" url))))
 
 (defun org-sync-gtasks--parse-http-response (buffer)
   "This function parses a buffer as an HTTP response. See RFC 2616.
@@ -57,7 +87,7 @@ Usage: TODO
 "
   `(let* ((result)
           (response-buffer
-           (oauth2-url-retrieve-synchronously
+           (org-sync-gtasks--url-retrieve
 	    (org-sync-gtasks--token)
 	    ,url
 	    ,request-method
