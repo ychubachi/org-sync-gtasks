@@ -136,8 +136,8 @@ TASKLIST is a tasklist object. This returns response in JSON strings.
 See URL https://developers.google.com/tasks/reference/rest/v1/tasklists/insert
 
 Usage:
-  (org-sync-gtasks--api-tasklists-insert '(:title \"My Tasklist\"))
-  (org-sync-gtasks--api-tasklists-insert '((title . \"My Tasklist\")))
+  (org-sync-gtasks--api-tasklists-insert \\='(:title \"My Tasklist\"))
+  (org-sync-gtasks--api-tasklists-insert \\='((title . \"My Tasklist\")))
 "
   (org-sync-gtasks--api "https://tasks.googleapis.com/tasks/v1/users/@me/lists"
 	                "POST"
@@ -172,8 +172,8 @@ See URL https://developers.google.com/tasks/reference/rest/v1/tasks/list"
 See URL https://developers.google.com/tasks/reference/rest/v1/tasks/insert
 
 Usage:
-  (org-sync-gtasks--api-tasks-insert '(:title \"My Task\"))
-  (org-sync-gtasks--api-tasks-insert '((title . \"My Task\")))
+  (org-sync-gtasks--api-tasks-insert \\='(:title \"My Task\"))
+  (org-sync-gtasks--api-tasks-insert \\='((title . \"My Task\")))
 "
   (org-sync-gtasks--api
    (format "https://tasks.googleapis.com/tasks/v1/lists/%s/tasks" tasklist-id)
@@ -188,10 +188,9 @@ Usage:
 ;; => error
 
 (defun org-sync-gtasks--api-tasks-get (tasklist-id task-id)
-  "TODO: Creates a new task list and adds it to the authenticated user's task lists.
+  "Returns the specified task.
 
-TASKLIST is a tasklist object. This returns response in JSON strings.
-See URL https://developers.google.com/tasks/reference/rest/v1/tasks/insert
+See URL https://developers.google.com/tasks/reference/rest/v1/tasks/get
 
 Usage:
   (org-sync-gtasks--api-tasks-get tasklist-id task-id)
@@ -209,7 +208,7 @@ Usage:
 
 See URL https://developers.google.com/tasks/reference/rest/v1/tasks/patch
 Usage:
-  (org-sync-gtasks--api-tasks-patch TASKLIST-ID TASK-ID '(:title \"My Task\"))
+  (org-sync-gtasks--api-tasks-patch TASKLIST-ID TASK-ID \\='(:title \"My Task\"))
 "
   (org-sync-gtasks--api
    (format "https://tasks.googleapis.com/tasks/v1/lists/%s/tasks/%s" tasklist-id task-id)
