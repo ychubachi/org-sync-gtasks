@@ -1,55 +1,55 @@
 [[https://coveralls.io/github/ychubachi/org-sync-gtasks][https://coveralls.io/repos/github/ychubachi/org-sync-gtasks/badge.svg?branch=main]]
 
 * Org Sync GTasks
-Synchronize Org TODO lists and Google Tasks.
+Synchronize Org TODO lists with Google Tasks.
 
 * Usage
-This package provides two entriy points.
+This package provides three commands.
 
 1. =org-sync-gtasks-at-point=
 2. =org-sync-gtasks-agenda=
 3. =org-sync-gtasks-unsync-at-point=
 
-Move your cursor to an Org TODO headline and =M-x org-sync-gtasks-at-point=.
-Then a new task is inserted to your default Google Tasks tasklist.  Several
-properties of a Google Tasks task will be added to the headline.  The GTASKS-ID
-property is the most important property which enables this command to determin
-the headline is already synchronized to the Google Tasks item.
+Move your cursor to an Org TODO headline and run =M-x org-sync-gtasks-at-point=.
+A new task is then added to your default Google Tasks list, and several
+properties of that task are added to the headline.  The most important one is
+GTASKS-ID, which the command uses to determine whether the headline is already
+synchronized with a Google Tasks item.
 
-If you edit the task on Google Tasks side, using this command again will pull
-the changes to your Org TODO headline.  Or if you edit the Org TODO headline and
-use this command, the Google Tasks task will be updated.
+If you edit the task in Google Tasks, running this command again pulls the
+changes into your Org TODO headline.  If you edit the Org TODO headline instead,
+running the command updates the task in Google Tasks.
 
-=M-x org-sync-gtasks-agenda= applies the =org-sync-gtasks-at-point= command to
-all your TODO headlines with the GTASKS-ID property in the Org agenda files.
-Plus, the new tasks in Google Tasks which are not in Org agend files are
+=M-x org-sync-gtasks-agenda= applies =org-sync-gtasks-at-point= to all TODO
+headlines that have the GTASKS-ID property in your Org agenda files.  In
+addition, new tasks in Google Tasks that are not in your Org agenda files are
 inserted as Org headlines at the current cursor position.
 
 =M-x org-sync-gtasks-unsync-at-point= removes the task from Google Tasks and
-clears all Google Tasks properties such as GTASKS-ID.
+clears all Google Tasks properties, such as GTASKS-ID, from the headline.
 
-* Configration
+* Configuration
 
-Obtain your credential file in JSON format from Google Developres Console.
-Don't forget to give Google Tasks access permitions to it.  Put your JSON file
-to =~/.gtasks_client_secret.json=.  You can change this path by customizing
+Obtain your credential file in JSON format from the Google Cloud Console.  Don't
+forget to enable the Google Tasks API for your project.  Save the JSON file as
+=~/.gtasks_client_secret.json=.  You can change this path by customizing the
 =org-sync-gtasks-client-secret-json= variable.
 
 Create the credential as a "Desktop app" OAuth client.  On the first run, your
-browser opens the Google authorization page.  After you allow the access, the
+browser opens the Google authorization page.  After you allow access, the
 browser is redirected to =http://localhost/?code=...=.  The page may fail to load,
 but that is expected.  Copy the value of =code= (between =code== and the next =&=)
-from the address bar and enter it in the Emacs mini-buffer.
+from the address bar and enter it in the Emacs minibuffer.
 
-The access token is stored in =~/.emacs.d/oauth2.plstore= and encrypted by GnuPG.
-If you want to enter the pass phrase in Emacs mini-buffer, set
+The access token is stored in =~/.emacs.d/oauth2.plstore= and encrypted with
+GnuPG.  If you want to enter the passphrase in the Emacs minibuffer, set the
 =epg-pinentry-mode= variable to =loopback=.
 
 #+begin_src emacs-lisp
   (setq epg-pinentry-mode 'loopback)
 #+end_src
 
-This allows the GPG passphrase to be cached during the Emacs session.
+The following setting caches the GPG passphrase during the Emacs session.
 
 #+begin_src emacs-lisp
   (setq plstore-cache-passphrase-for-symmetric-encryption t)
@@ -64,7 +64,7 @@ If you use [[https://github.com/raxod502/straight.el][straight.el]],
                                           :repo "ychubachi/org-sync-gtasks"))
 #+end_src
 
-If you use [[https://github.com/conao3/leaf.el][leaf.el]] with straight,
+If you use [[https://github.com/conao3/leaf.el][leaf.el]] with straight.el,
 
 #+begin_src emacs-lisp
   (leaf org-sync-gtasks
@@ -73,4 +73,4 @@ If you use [[https://github.com/conao3/leaf.el][leaf.el]] with straight,
 #+end_src
 
 * Limitations
-- This command can handle only your default tasklist of Google Tasks.
+- This package can handle only your default Google Tasks list.
