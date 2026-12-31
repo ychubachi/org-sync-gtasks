@@ -424,7 +424,7 @@ DEADLINE: <2022-04-01>
                ("etag"   "ETAG")
                ("status" "needsAction")
                ("due"    "2022-04-16T00:00:00.000Z")))
-     (let ((org-sync-gtasks--conflict-function (lambda (_) 'pull)))
+     (let ((org-sync-gtasks--resolve-function (lambda (&rest _) 'pull)))
        (org-sync-gtasks-at-point)))
    :output
    "\\* TODO Title\\ +?:GTasks:
@@ -439,7 +439,7 @@ DEADLINE: <2022-04-16 Sat>
 "))
 
 (ert-deftest org-sync-gtasks-at-point-test/done-and-completed ()
-  "Do nothing."
+  "Do not request a completed task which is not in the cache."
   (org-sync-gtasks--test-with-org-buffer
    :input
    "* DONE Title
@@ -456,7 +456,7 @@ DEADLINE: <2022-04-16 Sat>
            "TASKLIST-ID")
      (stub org-map-entries =>
            (message "This is a sutub"))
-     (org-sync-gtasks-at-point))
+     (org-sync-gtasks-at-point "TASKLIST-ID" (ht)))
    :output
    "\\* DONE Title
 :PROPERTIES:
@@ -822,8 +822,8 @@ Return a list of its result, request method, headers and data."
   "Synchronize the headline with GTASK, and answer ANSWER to a conflict.
 Return a list of whether it was a conflict and the task sent to Google Tasks."
   (let* (asked sent
-         (org-sync-gtasks--conflict-function
-          (lambda (_) (setq asked t) answer)))
+         (org-sync-gtasks--resolve-function
+          (lambda (&rest _) (setq asked t) answer)))
     (cl-letf (((symbol-function 'org-sync-gtasks--api-tasks-get)
                (lambda (&rest _) gtask))
               ((symbol-function 'org-sync-gtasks--api-tasks-patch)
@@ -950,8 +950,10 @@ DEADLINE: <2022-04-01 Fri 10:00-11:30 +1w -3d>\n")
         (org-sync-gtasks--test-sync
          (org-sync-gtasks--test-gtask "etag" "E2" "status" "completed"))
         (should (equal (org-get-todo-state) (nth 3 (car keywords))))
-        ;; A completed headline is not checked until its status is changed.
-        (org-sync-gtasks--update-todo-headline "LIST" (org-sync-gtasks--test-gtask))
+        ;; Reopened
+        (should (equal (org-sync-gtasks--test-sync
+                        (org-sync-gtasks--test-gtask "etag" "E3"))
+                       '(nil nil)))
         (should (equal (org-get-todo-state) (nth 1 (car keywords))))))))
 
 (ert-deftest org-sync-gtasks-sync-test/repeater ()
@@ -989,7 +991,7 @@ DEADLINE: <2022-04-01 Fri 10:00-11:30 +1w -3d>\n")
                  (lambda (function &rest _) (funcall function)))
                 ((symbol-function 'read-char-choice)
                  (lambda (&rest _) (error "Asked"))))
-        (should (string-match-p "both sides.*\n?.*\nLocal (" (org-sync-gtasks-agenda))))
+        (should (string-match-p "\nLocal (.*): changed on both sides" (org-sync-gtasks-agenda))))
       (should (equal (buffer-string) before)))))
 
 (ert-deftest org-sync-gtasks--ask-conflict-test ()
@@ -1014,5 +1016,95 @@ DEADLINE: <2022-04-01 Fri 10:00-11:30 +1w -3d>\n")
        #'org-sync-gtasks--api-tasklists-list)))
   (should-not (seq-filter (lambda (b) (string-prefix-p " *gtasks-test*" (buffer-name b)))
                           (buffer-list))))
+
+(ert-deftest org-sync-gtasks-sync-test/deleted ()
+  "The headline is never deleted when the task is deleted."
+  (dolist (missing '(nil t))
+    (dolist (answer '(nil unlink insert))
+      (org-sync-gtasks--test-synced (org-sync-gtasks--test-gtask)
+        (org-set-tags '("work" "GTasks"))
+        (let ((before (buffer-string)) actions inserted)
+          (cl-letf (((symbol-function 'org-sync-gtasks--api-tasks-get)
+                     (lambda (&rest _)
+                       (if missing
+                           (signal 'org-sync-gtasks-not-found '("Not Found"))
+                         (org-sync-gtasks--test-gtask "etag" "E2" "deleted" t))))
+                    ((symbol-function 'org-sync-gtasks--api-tasks-insert)
+                     (lambda (_list task)
+                       (setq inserted (json-parse-string (json-serialize task)))
+                       (org-sync-gtasks--test-gtask "id" "NEW")))
+                    (org-sync-gtasks--resolve-function
+                     (lambda (action _) (push action actions) answer)))
+            (org-sync-gtasks-at-point))
+          (should (equal actions '(deleted)))
+          (should (equal (org-entry-get nil "ITEM") "Title"))
+          (should (org-entry-is-todo-p))
+          (pcase answer
+            ('nil (should (equal (buffer-string) before)))
+            ('unlink
+             (should-not (string-match-p "GTASKS-" (buffer-string)))
+             (should (equal (org-get-tags nil t) '("work"))))
+            ('insert
+             (should-not (ht-get inserted "id"))
+             (should (equal (org-entry-get nil "GTASKS-ID") "NEW"))
+             (should (equal (org-get-tags nil t) '("work" "GTasks"))))))))))
+
+(ert-deftest org-sync-gtasks-unsync-at-point/already-deleted ()
+  "The headline can be unsynchronized after the task is deleted."
+  (org-sync-gtasks--test-synced (org-sync-gtasks--test-gtask)
+    (cl-letf (((symbol-function 'org-sync-gtasks--api-tasks-delete)
+               (lambda (&rest _) (signal 'org-sync-gtasks-not-found '("Not Found")))))
+      (org-sync-gtasks-unsync-at-point))
+    (should-not (string-match-p "GTASKS-" (buffer-string)))))
+
+(ert-deftest org-sync-gtasks--api-test/not-found ()
+  "404 is distinguished from other errors."
+  (should-error (org-sync-gtasks--test-api-call
+                 "HTTP/1.1 404 Not Found\nServer: test\n\n{}"
+                 (lambda () (org-sync-gtasks--api-tasks-get "LIST" "ID")))
+                :type 'org-sync-gtasks-not-found))
+
+(ert-deftest org-sync-gtasks-agenda-test/problems ()
+  "Synchronize the other headlines when some of them have problems."
+  (let ((inhibit-message t) (gets nil) result)
+    (with-temp-buffer
+      (org-mode)
+      (dolist (id '("ERROR" "DELETED" "REOPENED" "OLD" "CHANGED"))
+        (goto-char (point-max))
+        (insert "* TODO " id "\n")
+        (forward-line -1)
+        (org-sync-gtasks--update-todo-headline
+         "LIST" (org-sync-gtasks--test-gtask
+                 "id" id "title" id "status"
+                 (if (member id '("REOPENED" "OLD")) "completed" "needsAction"))))
+      (cl-letf* (((symbol-function 'org-sync-gtasks--in-agenda-file-p) (lambda () t))
+                 ((symbol-function 'org-sync-gtasks--default-tasklist-id)
+                  (lambda () "LIST"))
+                 ((symbol-function 'org-sync-gtasks--make-tasklist-cache)
+                  (lambda (_)
+                    (ht ("REOPENED" (org-sync-gtasks--test-gtask
+                                     "id" "REOPENED" "title" "REOPENED" "etag" "E2"))
+                        ("CHANGED" (org-sync-gtasks--test-gtask
+                                    "id" "CHANGED" "title" "NEW TITLE" "etag" "E2")))))
+                 ((symbol-function 'org-sync-gtasks--api-tasks-get)
+                  (lambda (_list id)
+                    (push id gets)
+                    (if (equal id "ERROR")
+                        (error "Server error")
+                      (org-sync-gtasks--test-gtask "id" id "deleted" t))))
+                 (map (symbol-function 'org-map-entries))
+                 ((symbol-function 'org-map-entries)
+                  (lambda (function match _scope) (funcall map function match))))
+        (setq result (org-sync-gtasks-agenda)))
+      (should (string-match-p "ERROR (.*): Server error\nDELETED (.*): deleted" result))
+      (should-not (string-match-p "REOPENED\\|OLD\\|CHANGED" result))
+      ;; Completed tasks are not requested.
+      (should (equal (reverse gets) '("ERROR" "DELETED")))
+      ;; Nothing is lost or duplicated.
+      (should (equal (org-map-entries
+                      (lambda () (concat (org-get-todo-state) " "
+                                         (org-entry-get nil "ITEM"))))
+                     '("TODO ERROR" "TODO DELETED" "TODO REOPENED" "DONE OLD"
+                       "TODO NEW TITLE"))))))
 
 ;;; org-sync-gtasks-test.el ends here

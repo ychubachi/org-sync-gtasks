@@ -47,6 +47,8 @@ This returns a plist of :status, :reason, :header and :body."
       ;; return results
       (list :status status :reason reason :header header :body body))))
 
+(define-error 'org-sync-gtasks-not-found "GTasks: Not found")
+
 (defun org-sync-gtasks--error-message (body)
   "Return the reason of the error in BODY, a response of Google API."
   (or (ignore-errors
@@ -77,6 +79,9 @@ Usage: TODO
      ;; Error in HTTP response
      (if (not (memq status '(200 204)))
          (progn
+           (if (eq status 404)
+               (signal 'org-sync-gtasks-not-found
+                       (list (org-sync-gtasks--error-message body) ,url)))
            (error
             "GTask HTTP error: %s (%s)\n%s\nurl=%s\nrequest method=%s\nrequest data=%s"
             status reason (org-sync-gtasks--error-message body) ,url ,request-method ,request-data)))
