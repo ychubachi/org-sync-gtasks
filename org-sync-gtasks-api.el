@@ -131,9 +131,20 @@ Usage:
   "Returns all tasks in the specified task list.
 
 See URL https://developers.google.com/tasks/reference/rest/v1/tasks/list"
-  (org-sync-gtasks--api
-   (format "https://tasks.googleapis.com/tasks/v1/lists/%s/tasks" tasklist)
-   "GET"))
+  (let* ((base (format "https://tasks.googleapis.com/tasks/v1/lists/%s/tasks?maxResults=100"
+                       tasklist))
+         (result (org-sync-gtasks--api base "GET"))
+         (items (ht-get result "items"))
+         (page-token (ht-get result "nextPageToken")))
+    ;; Collect the items in the rest of the pages.
+    (while page-token
+      (let* ((url (concat base "&pageToken=" (url-hexify-string page-token)))
+             (page (org-sync-gtasks--api url "GET")))
+        (setq items (vconcat items (ht-get page "items"))
+              page-token (ht-get page "nextPageToken"))))
+    (ht-set! result "items" items)
+    (ht-remove! result "nextPageToken")
+    result))
 
 ;; Test case:
 ;; (org-sync-gtasks--api-tasks-list "MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow") =>

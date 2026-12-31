@@ -56,7 +56,9 @@
             (org-entry-put nil "GTASKS-HIDDEN" "true")) ; Read only parameter
         ;; TODO: links - Google Tasks dose not support it now??
         (org-back-to-heading)
-        (org-set-tags "GTasks"))))
+        (let ((tags (org-get-tags nil t)))
+          (unless (member "GTasks" tags)
+            (org-set-tags (append tags '("GTasks"))))))))
 
 (defun org-sync-gtasks--insert-todo-headline (tasklist-id gtask)
   "Make a new todo headline from GTasks' task."
@@ -90,9 +92,8 @@
         (etag     (org-entry-get nil "GTASKS-ETAG"))
         (notes    (org-entry-get nil "GTASKS-NOTES")))
     (ht-set! task "title" title)
-    (if (org-entry-is-todo-p)
-        (ht-set! task "status" "needsAction")
-      (ht-set! task "status" "completed"))
+    ;; A headline without a TODO keyword is not completed yet.
+    (ht-set! task "status" (if (org-entry-is-done-p) "completed" "needsAction"))
     (if deadline
         (ht-set! task "due" (format-time-string
                              "%Y-%m-%dT%H:%M:00.000Z"
@@ -124,6 +125,12 @@
           (eq (ht-get gtask "due") nil)))
     ;; TODO: Check 'note' is same
     )))
+
+(defun org-sync-gtasks--in-agenda-file-p ()
+  "Return non-nil if the current buffer visits one of the Org agenda files."
+  (when-let ((file (buffer-file-name (buffer-base-buffer))))
+    (seq-some (lambda (agenda-file) (file-equal-p file agenda-file))
+              (org-agenda-files t))))
 
 ;;; Entry points
 ;;;###autoload
@@ -202,6 +209,10 @@ Deleted GTasks tasks are also needed to update to change stautus."
   ;; Check major-mode
   (if (not (derived-mode-p 'org-mode))
       (error "Please use this command in org-mode"))
+  ;; Headlines inserted into other files would not be found next time, and they
+  ;; would be inserted again and again.
+  (if (not (org-sync-gtasks--in-agenda-file-p))
+      (user-error "Please use this command in one of your Org agenda files"))
   ;; Make a list of GTASKS-ID by looking up all org TODO headlines in agenda.
   (let* ((tasklist-id (org-sync-gtasks--default-tasklist-id))
          (cache       (org-sync-gtasks--make-tasklist-cache tasklist-id)))
@@ -244,7 +255,7 @@ Deleted GTasks tasks are also needed to update to change stautus."
         (org-entry-properties nil))
   ;; Remove the GTasks tag
   (org-back-to-heading)
-  (org-set-tags nil))
+  (org-set-tags (remove "GTasks" (org-get-tags nil t))))
 
 (provide 'org-sync-gtasks)
 ;;; org-sync-gtasks.el ends here

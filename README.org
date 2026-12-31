@@ -23,7 +23,9 @@ running the command updates the task in Google Tasks.
 =M-x org-sync-gtasks-agenda= applies =org-sync-gtasks-at-point= to all TODO
 headlines that have the GTASKS-ID property in your Org agenda files.  In
 addition, new tasks in Google Tasks that are not in your Org agenda files are
-inserted as Org headlines at the current cursor position.
+inserted as Org headlines at the current cursor position.  Run this command in
+one of your Org agenda files.  Otherwise it signals an error, because the inserted
+headlines would not be found, and would be inserted again, the next time.
 
 =M-x org-sync-gtasks-unsync-at-point= removes the task from Google Tasks and
 clears all Google Tasks properties, such as GTASKS-ID, from the headline.
