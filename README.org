@@ -35,6 +35,12 @@ Don't forget to give Google Tasks access permitions to it.  Put your JSON file
 to =~/.gtasks_client_secret.json=.  You can change this path by customizing
 =org-sync-gtasks-client-secret-json= variable.
 
+Create the credential as a "Desktop app" OAuth client.  On the first run, your
+browser opens the Google authorization page.  After you allow the access, the
+browser is redirected to =http://localhost/?code=...=.  The page may fail to load,
+but that is expected.  Copy the value of =code= (between =code== and the next =&=)
+from the address bar and enter it in the Emacs mini-buffer.
+
 The access token is stored in =~/.emacs.d/oauth2.plstore= and encrypted by GnuPG.
 If you want to enter the pass phrase in Emacs mini-buffer, set
 =epg-pinentry-mode= variable to =loopback=.

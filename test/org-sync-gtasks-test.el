@@ -3,6 +3,7 @@
 (require 'org-sync-gtasks)
 ;;; For tests.
 (require 'el-mock)
+(require 'cl-lib)
 
 ;; TODO: --test -> -test--
 (defmacro org-sync-gtasks--test-with-org-buffer (&rest rest)
@@ -731,5 +732,66 @@ Ref: https://github.com/bzg/org-mode/blob/6d73cd34a07796c33f9435bfc8c9a19e67656c
    :output
    "\\* TODO headline
 "))
+
+;; API tests.  Only the network and the authorization are replaced.
+(defun org-sync-gtasks--test-api-call (response function)
+  "Call FUNCTION with a fake HTTP RESPONSE.
+Return a list of its result, request method, headers and data."
+  (let (method headers data)
+    (cl-letf (((symbol-function 'org-sync-gtasks--token)
+               (lambda () (make-oauth2-token :access-token "ACCESS")))
+              ((symbol-function 'url-retrieve-synchronously)
+               (lambda (&rest _)
+                 (setq method url-request-method
+                       headers url-request-extra-headers
+                       data url-request-data)
+                 (with-current-buffer (generate-new-buffer " *gtasks-test*")
+                   (set-buffer-multibyte nil)
+                   (insert (encode-coding-string response 'utf-8))
+                   (current-buffer)))))
+      (let ((result (funcall function)))
+        (list result method headers data)))))
+
+(ert-deftest org-sync-gtasks--api-test/insert ()
+  "The request is authorized, and non-ASCII text is kept."
+  (pcase-let ((`(,result ,method ,headers ,data)
+               (org-sync-gtasks--test-api-call
+                "HTTP/1.1 200 OK\nContent-Type: application/json\n\n{\"title\": \"仕事\"}"
+                (lambda ()
+                  (org-sync-gtasks--api-tasks-insert "LIST" (ht ("title" "仕事")))))))
+    (should (equal (ht-get result "title") "仕事"))
+    (should (equal method "POST"))
+    (should (equal (cdr (assoc "Authorization" headers)) "Bearer ACCESS"))
+    (should (equal (decode-coding-string data 'utf-8) "{\"title\":\"仕事\"}"))))
+
+(ert-deftest org-sync-gtasks--api-test/delete ()
+  "No content."
+  (pcase-let ((`(,result ,method)
+               (org-sync-gtasks--test-api-call
+                "HTTP/1.1 204 No Content\nServer: test\n\n"
+                (lambda () (org-sync-gtasks--api-tasks-delete "LIST" "TASK")))))
+    (should (eq result nil))
+    (should (equal method "DELETE"))))
+
+(ert-deftest org-sync-gtasks--api-test/http-error ()
+  "HTTP errors are signaled."
+  (should-error
+   (org-sync-gtasks--test-api-call
+    "HTTP/1.1 404 Not Found\nServer: test\n\n{}"
+    (lambda () (org-sync-gtasks--api-tasks-get "LIST" "TASK")))))
+
+(ert-deftest org-sync-gtasks--token-test ()
+  "The redirect URI is passed, and a failed refresh is an error."
+  (let (redirect-uri refreshed)
+    (cl-letf (((symbol-function 'json-read-file)
+               (lambda (_) '((installed (client_id . "ID") (client_secret . "SECRET")))))
+              ((symbol-function 'oauth2-auth-and-store)
+               (lambda (&rest args) (setq redirect-uri (nth 5 args)) 'token))
+              ((symbol-function 'oauth2-refresh-access)
+               (lambda (&rest _) refreshed)))
+      (should-error (org-sync-gtasks--token))
+      (setq refreshed 'token)
+      (should (eq (org-sync-gtasks--token) 'token))
+      (should (equal redirect-uri "http://localhost")))))
 
 ;;; org-sync-gtasks-test.el ends here
