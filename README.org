@@ -100,8 +100,10 @@ Other useful commands:
 - =cask exec ert-runner -L . -p PATTERN= :: Only run the tests whose names match
   =PATTERN=.
 - =cask update= :: Update the dependencies.
-- =cask emacs -Q -L . -l org-sync-gtasks.el= :: Start Emacs with the dependencies
-  and this package loaded.
+- =scripts/dev-emacs.sh= :: Start Emacs with the dependencies and this package
+  loaded, and open a test file.  Only the test file is used as an Org agenda file.
+  The test file and the credentials are kept in =.cask/=.  Options are passed to
+  Emacs, for example =-nw=.
 
 Add runtime dependencies to =Package-Requires= in =org-sync-gtasks.el=, and
 development dependencies to =Cask=.  After changing =Package-Requires=, run
