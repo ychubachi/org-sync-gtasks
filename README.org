@@ -30,29 +30,33 @@ clears all Google Tasks properties, such as GTASKS-ID, from the headline.
 
 * Configuration
 
-Obtain your credential file in JSON format from the Google Cloud Console.  Don't
-forget to enable the Google Tasks API for your project.  Save the JSON file as
-=~/.gtasks_client_secret.json=.  You can change this path by customizing the
-=org-sync-gtasks-client-secret-json= variable.
+Create an OAuth client in the Google Cloud Console:
 
-Create the credential as a "Desktop app" OAuth client.  On the first run, your
-browser opens the Google authorization page.  After you allow access, the
-browser is redirected to =http://localhost/?code=...=.  The page may fail to load,
-but that is expected.  Copy the value of =code= (between =code== and the next =&=)
-from the address bar and enter it in the Emacs minibuffer.
+1. Create a project and enable the Google Tasks API.
+2. Configure the OAuth consent screen.  If the app is in testing, add your
+   account as a test user.
+3. Create an OAuth client ID with the application type "Desktop app", and note
+   its client ID and client secret.
 
-The access token is stored in =~/.emacs.d/oauth2.plstore= and encrypted with
-GnuPG.  If you want to enter the passphrase in the Emacs minibuffer, set the
+Then run =M-x org-sync-gtasks-authorize= and enter the client ID and the client
+secret.  Your browser opens the Google authorization page.  After you allow
+access, Emacs receives the result automatically.  Emacs listens only on
+=127.0.0.1=, and only while it is waiting for the authorization.
+
+If the browser does not open, paste the URL copied to the kill ring into a
+browser on the same computer.  To replace the client ID and the client secret,
+run =C-u M-x org-sync-gtasks-authorize=.
+
+The client ID, the client secret, and the refresh token are encrypted with GnuPG
+and stored in =org-sync-gtasks.plstore= in your Emacs directory.  You can change
+the path by customizing the =org-sync-gtasks-credential-file= variable.  They are
+decrypted once per Emacs session.
+
+If you want to enter the GnuPG passphrase in the Emacs minibuffer, set the
 =epg-pinentry-mode= variable to =loopback=.
 
 #+begin_src emacs-lisp
   (setq epg-pinentry-mode 'loopback)
-#+end_src
-
-The following setting caches the GPG passphrase during the Emacs session.
-
-#+begin_src emacs-lisp
-  (setq plstore-cache-passphrase-for-symmetric-encryption t)
 #+end_src
 
 * Installation
