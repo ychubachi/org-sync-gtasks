@@ -8,6 +8,7 @@
 ;;; Code:
 (require 'org)
 (require 'ht)
+(require 'subr-x)
 (require 'org-sync-gtasks-api)
 
 (defun org-sync-gtasks--default-tasklist-id ()
@@ -23,6 +24,45 @@
         (setq gtasklist-id (org-sync-gtasks--default-tasklist-id)))
     gtasklist-id))
 
+(defun org-sync-gtasks--get-notes ()
+  "Return the notes of the headline, or nil if it has no notes."
+  (let ((notes (org-entry-get nil "GTASKS-NOTES")))
+    (unless (member notes '(nil ""))
+      (replace-regexp-in-string "\\\\\\(?:\\\\\\|n\\)"
+                                (lambda (x) (if (equal x "\\n") "\n" "\\"))
+                                notes t t))))
+
+(defun org-sync-gtasks--put-notes (notes)
+  "Set NOTES to the headline.  Delete the property if NOTES is empty.
+A property cannot have multiple lines, so newlines are written as \"\\n\"."
+  (if (member notes '(nil ""))
+      (org-entry-delete nil "GTASKS-NOTES")
+    (org-entry-put nil "GTASKS-NOTES"
+                   (thread-last notes
+                                (string-replace "\r\n" "\n")
+                                (string-replace "\\" "\\\\")
+                                (string-replace "\n" "\\n")))))
+
+(defun org-sync-gtasks--put-deadline (date)
+  "Set the deadline of the headline to DATE, a string like \"2022-04-01\".
+The time, the repeater and the warning period of the deadline are kept.
+Remove the deadline if DATE is nil."
+  (save-excursion
+    (org-back-to-heading t)
+    (forward-line)
+    (cond
+     ((not date)
+      (when (org-entry-get nil "DEADLINE")
+        (org-add-planning-info nil nil 'deadline)))
+     ((and (org-at-planning-p)
+             (re-search-forward
+              "\\<DEADLINE: *<\\([0-9]+-[0-9]+-[0-9]+\\(?: +[^]+0-9>\r\n -]+\\)?\\)"
+              (line-end-position) t))
+      (let ((new (save-match-data
+                   (format-time-string "%Y-%m-%d %a" (org-time-string-to-time date)))))
+        (replace-match new t t nil 1)))
+     (t (org-entry-put nil "DEADLINE" date)))))
+
 (defun org-sync-gtasks--update-todo-headline (tasklist-id gtask)
   "Update headline and its properties."
   (if gtask
@@ -34,26 +74,29 @@
         (org-entry-put nil "GTASKS-ETAG" (ht-get gtask "etag"))
         (if (ht-get gtask "parent")
             (org-entry-put nil "GTASKS-PARENT" (ht-get gtask "parent")))
-        (if (ht-get gtask "notes") ;; TODO: Escape newlines
-            (org-entry-put nil "GTASKS-NOTES" (ht-get gtask "notes")))
+        (org-sync-gtasks--put-notes (ht-get gtask "notes"))
+        ;; Set the deadline first because `org-todo' may move it to the next one.
+        (org-sync-gtasks--put-deadline
+         (alist-get 'due (org-sync-gtasks--gtask-state gtask)))
         (let ((status (ht-get gtask "status")))
           (when status
             (org-entry-put nil "GTASKS-STATUS" status)
             (cond
-             ((and (equal status "needsAction") (eq (org-entry-get nil "TODO") nil))
-              (org-todo "TODO"))
-             ((equal status "completed")
-              (org-todo "DONE"))
+             ((and (equal status "needsAction") (not (org-entry-is-todo-p)))
+              (org-todo (car org-not-done-keywords)))
+             ((and (equal status "completed") (not (org-entry-is-done-p)))
+              (org-todo (car org-done-keywords)))
              (t nil))))
-        (if (ht-get gtask "due")
-            (org-entry-put nil "DEADLINE"
-                           (substring (ht-get gtask "due") 0 10)))
         (if (ht-get gtask "completed")
             (org-entry-put nil "GTASKS-COMPLETED" (ht-get gtask "completed")))
         (if (ht-get gtask "deleted")
             (org-entry-put nil "GTASKS-DELETED" "true"))
         (if (ht-get gtask "hidden")
             (org-entry-put nil "GTASKS-HIDDEN" "true")) ; Read only parameter
+        ;; Remember the contents to detect changes of the headline.
+        (org-entry-put nil "GTASKS-SYNCED"
+                       (org-sync-gtasks--state-hash
+                        (org-sync-gtasks--synced-state gtask)))
         ;; TODO: links - Google Tasks dose not support it now??
         (org-back-to-heading)
         (let ((tags (org-get-tags nil t)))
@@ -90,41 +133,112 @@
         (deadline (org-entry-get nil "DEADLINE"))
         (id       (org-entry-get nil "GTASKS-ID"))
         (etag     (org-entry-get nil "GTASKS-ETAG"))
-        (notes    (org-entry-get nil "GTASKS-NOTES")))
+        (notes    (org-sync-gtasks--get-notes)))
     (ht-set! task "title" title)
     ;; A headline without a TODO keyword is not completed yet.
     (ht-set! task "status" (if (org-entry-is-done-p) "completed" "needsAction"))
-    (if deadline
-        (ht-set! task "due" (format-time-string
-                             "%Y-%m-%dT%H:%M:00.000Z"
-                             (org-time-string-to-time deadline))))
+    (cond
+     (deadline
+      (ht-set! task "due" (format-time-string
+                           "%Y-%m-%dT%H:%M:00.000Z"
+                           (org-time-string-to-time deadline))))
+     ;; Null is needed to delete the deadline of the existing task.
+     (id (ht-set! task "due" :null)))
     (if id     (ht-set! task "id" id))
     (if etag   (ht-set! task "etag" etag))
-    (if notes  (ht-set! task "notes" notes))
+    ;; An empty string is needed to delete the notes of the existing task.
+    (if (or notes id) (ht-set! task "notes" (or notes "")))
     task))
 
-(defun org-sync-gtasks--headline-modified-p (gtask)
-  (not
-   ;; Are the headline and the Google Tasks item same?
-   (and
-    ;; Is the headline item same?
-    (equal (org-entry-get nil "ITEM") (ht-get gtask "title"))
-    ;; Is the status same?
-    (or
-     (and (org-entry-is-todo-p)
-          (equal (ht-get gtask "status") "needsAction"))
-     (and (org-entry-is-done-p)
-          (equal (ht-get gtask "status") "completed")))
-    ;; Is the DEADLINE same?
-    (or
-     (if-let ((deadline (org-entry-get nil "DEADLINE"))
-              (gtask-deadline (ht-get gtask "due")))
-         (equal (org-time-string-to-time deadline)
-                (org-time-string-to-time gtask-deadline)))
-     (and (eq (org-entry-get nil "DEADLINE") nil)
-          (eq (ht-get gtask "due") nil)))
-    ;; TODO: Check 'note' is same
-    )))
+;;; Detecting changes
+(defun org-sync-gtasks--headline-state ()
+  "Return the synchronized contents of the headline as an alist."
+  (let ((deadline (org-entry-get nil "DEADLINE")))
+    `((title . ,(org-entry-get nil "ITEM"))
+      (status . ,(if (org-entry-is-done-p) "completed" "needsAction"))
+      ;; Google Tasks has only the date of the deadline.
+      (due . ,(when deadline
+                (format-time-string "%Y-%m-%d" (org-time-string-to-time deadline))))
+      (notes . ,(org-sync-gtasks--get-notes)))))
+
+(defun org-sync-gtasks--gtask-state (gtask)
+  "Return the synchronized contents of GTASK as an alist."
+  (let ((due (ht-get gtask "due"))
+        (notes (ht-get gtask "notes")))
+    `((title . ,(ht-get gtask "title"))
+      (status . ,(ht-get gtask "status"))
+      (due . ,(when due (substring due 0 10)))
+      (notes . ,(unless (equal notes "") notes)))))
+
+(defun org-sync-gtasks--synced-state (gtask)
+  "Return the contents of the headline just after it is updated with GTASK.
+When a repeated headline is completed, Org reopens it with the next deadline.
+Use the status and the deadline of GTASK so that this is found as a change."
+  (let ((state (org-sync-gtasks--headline-state))
+        (remote (org-sync-gtasks--gtask-state gtask)))
+    (when (alist-get 'status remote)
+      (setf (alist-get 'status state) (alist-get 'status remote)))
+    (setf (alist-get 'due state) (alist-get 'due remote))
+    state))
+
+(defun org-sync-gtasks--state-hash (state)
+  "Return the hash of STATE, the synchronized contents."
+  (secure-hash 'sha1 (encode-coding-string
+                      (json-serialize
+                       (vconcat (mapcar (lambda (x) (or (cdr x) :null)) state)))
+                      'utf-8)))
+
+(defun org-sync-gtasks--compare (gtask)
+  "Decide how to synchronize the headline with GTASK.
+Return one of the symbols `keep', `pull', `push' and `conflict'.
+
+The GTASKS-ETAG property tells whether the task was changed in Google Tasks, and
+the GTASKS-SYNCED property tells whether the headline was changed in Org."
+  (let* ((local (org-sync-gtasks--headline-state))
+         (remote (org-sync-gtasks--gtask-state gtask))
+         (synced (org-entry-get nil "GTASKS-SYNCED"))
+         (remote-changed (not (equal (org-entry-get nil "GTASKS-ETAG")
+                                     (ht-get gtask "etag"))))
+         (local-changed (not (equal synced (org-sync-gtasks--state-hash local)))))
+    (cond
+     ((equal local remote)
+      ;; Only the properties or the TODO keyword may need to be updated.
+      (if (or remote-changed local-changed (not (org-get-todo-state)))
+          'pull
+        'keep))
+     ((not local-changed) (if remote-changed 'pull 'keep))
+     (remote-changed 'conflict)
+     ;; Headlines synchronized by an older version do not have GTASKS-SYNCED, and
+     ;; their notes may be broken.  Do not overwrite the notes in Google Tasks.
+     ((and (not synced)
+           (not (equal (alist-get 'notes local) (alist-get 'notes remote))))
+      'conflict)
+     (t 'push))))
+
+(defun org-sync-gtasks--ask-conflict (gtask)
+  "Ask which of the headline and GTASK should be kept.
+Return `push', `pull' or nil."
+  (let* ((remote (org-sync-gtasks--gtask-state gtask))
+         (differences
+          (mapconcat
+           (lambda (x)
+             (let ((other (alist-get (car x) remote)))
+               (if (equal (cdr x) other)
+                   ""
+                 (format "  %s\n    Org:    %s\n    Google: %s\n"
+                         (car x) (or (cdr x) "(none)") (or other "(none)")))))
+           (org-sync-gtasks--headline-state) "")))
+    (pcase (read-char-choice
+            (concat "Org and Google Tasks have different changes:\n"
+                    differences
+                    "Keep (o)rg, keep (g)oogle, or (q)uit? ")
+            '(?o ?g ?q))
+      (?o 'push)
+      (?g 'pull))))
+
+(defvar org-sync-gtasks--conflict-function #'org-sync-gtasks--ask-conflict
+  "Function called with a Google Tasks task when both sides were changed.
+It returns `push', `pull', or nil to leave both sides unchanged.")
 
 (defun org-sync-gtasks--in-agenda-file-p ()
   "Return non-nil if the current buffer visits one of the Org agenda files."
@@ -144,15 +258,14 @@ Push or Pull the task to GTask
   Compare etags. If etags are defferent, get the task from GTasks
   Otherwise, patch the task to GTasks
 
-When etags are same, if those contents are same, nothing to update.
-Otherwise, push the task to GTasks.
-When etags are not same, pull the task from GTasks.
+GTASKS-SYNCED is the hash of the headline contents at the last synchronization.
 
-etags    | contents
--------------------
-same     | same     -> Nothing to do.
-same     | not same -> Patch remote.
-not same | ---      -> Get it from remote.
+etags    | headline
+----------------------
+same     | not changed -> Nothing to do.
+same     | changed     -> Patch remote.
+not same | not changed -> Get it from remote.
+not same | changed     -> Ask which to keep.
 "
   (interactive)
   ;; Check major-mode
@@ -191,19 +304,23 @@ org-sync-gtasks-agenda will insert this task again.  Continue? ")))
        ;; If the task has its task-id, update the headline or GTasks if needed.
        (let* ((gtask (org-sync-gtasks--get-gtask-from-cache-or-api
                       tasklist-id task-id cache)))
-         (cond
-          ;; If the etag is changed, get the task from Google Tasks.
-          ((not (equal (ht-get task "etag") (ht-get gtask "etag")))
-           (message "GTasks: Get %s" (ht-get gtask "title"))
-           gtask)
-          ;; If the headline is modified, patch the task in Google Tasks.
-          ((org-sync-gtasks--headline-modified-p gtask)
-           (message "GTasks: Patch %s" (ht-get task "title"))
-           (org-sync-gtasks--api-tasks-patch tasklist-id task-id task))
-          ;; Otherwise, do nothing.
-          (t
-           (message "GTasks: Keep %s" (ht-get task "title"))
-           nil))))))))
+         (pcase (let ((action (org-sync-gtasks--compare gtask)))
+                  (if (eq action 'conflict)
+                      (funcall org-sync-gtasks--conflict-function gtask)
+                    action))
+           ;; Update the headline.
+           ('pull
+            (message "GTasks: Get %s" (ht-get gtask "title"))
+            gtask)
+           ;; Patch the task in Google Tasks.
+           ('push
+            (message "GTasks: Patch %s" (ht-get task "title"))
+            (ht-set! task "etag" (ht-get gtask "etag"))
+            (org-sync-gtasks--api-tasks-patch tasklist-id task-id task))
+           ;; Otherwise, do nothing.
+           (_
+            (message "GTasks: Keep %s" (ht-get task "title"))
+            nil))))))))
 
 ;;;###autoload
 (defun org-sync-gtasks-agenda ()
@@ -223,7 +340,14 @@ Deleted GTasks tasks are also needed to update to change stautus."
       (user-error "Please use this command in one of your Org agenda files"))
   ;; Make a list of GTASKS-ID by looking up all org TODO headlines in agenda.
   (let* ((tasklist-id (org-sync-gtasks--default-tasklist-id))
-         (cache       (org-sync-gtasks--make-tasklist-cache tasklist-id)))
+         (cache       (org-sync-gtasks--make-tasklist-cache tasklist-id))
+         (conflicts   nil)
+         ;; Do not ask many times.  Leave the conflicts and report them.
+         (org-sync-gtasks--conflict-function
+          (lambda (_gtask)
+            (push (format "%s (%s)" (org-entry-get nil "ITEM") (buffer-name))
+                  conflicts)
+            nil)))
     ;; Update todo headlines with valid GTASKS-ID.
     (org-map-entries
      (lambda ()
@@ -238,8 +362,12 @@ Deleted GTasks tasks are also needed to update to change stautus."
         (message "GTasks: New %s" (ht-get (ht-get cache gtasks-id) "title"))
         (org-sync-gtasks--insert-todo-headline
          tasklist-id
-         (ht-get cache gtasks-id)))))
-  (message "GTasks: Done"))
+         (ht-get cache gtasks-id))))
+    (if conflicts
+        (message "GTasks: Done, except for the headlines changed on both sides.  \
+Use org-sync-gtasks-at-point on them:\n%s"
+                 (string-join (nreverse conflicts) "\n"))
+      (message "GTasks: Done"))))
 
 ;;;###autoload
 (defun org-sync-gtasks-unsync-at-point ()

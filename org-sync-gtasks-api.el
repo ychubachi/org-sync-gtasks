@@ -67,7 +67,9 @@ Usage: TODO
 	    ,request-method
 	    (if ,request-data
 		(encode-coding-string (json-serialize ,request-data) 'utf-8))))
-	  (response (org-sync-gtasks--parse-http-response response-buffer))
+	  (response (unwind-protect
+	                (org-sync-gtasks--parse-http-response response-buffer)
+	              (kill-buffer response-buffer)))
           (status (plist-get response :status))
           (reason (plist-get response :reason))
 	  (body (decode-coding-string (plist-get response :body) 'utf-8)))
