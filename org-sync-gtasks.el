@@ -126,6 +126,12 @@
     ;; TODO: Check 'note' is same
     )))
 
+(defun org-sync-gtasks--in-agenda-file-p ()
+  "Return non-nil if the current buffer visits one of the Org agenda files."
+  (when-let ((file (buffer-file-name (buffer-base-buffer))))
+    (seq-some (lambda (agenda-file) (file-equal-p file agenda-file))
+              (org-agenda-files t))))
+
 ;;; Entry points
 ;;;###autoload
 (defun org-sync-gtasks-at-point (&optional tasklist-id cache)
@@ -203,6 +209,10 @@ Deleted GTasks tasks are also needed to update to change stautus."
   ;; Check major-mode
   (if (not (derived-mode-p 'org-mode))
       (error "Please use this command in org-mode"))
+  ;; Headlines inserted into other files would not be found next time, and they
+  ;; would be inserted again and again.
+  (if (not (org-sync-gtasks--in-agenda-file-p))
+      (user-error "Please use this command in one of your Org agenda files"))
   ;; Make a list of GTASKS-ID by looking up all org TODO headlines in agenda.
   (let* ((tasklist-id (org-sync-gtasks--default-tasklist-id))
          (cache       (org-sync-gtasks--make-tasklist-cache tasklist-id)))

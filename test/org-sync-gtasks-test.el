@@ -841,4 +841,22 @@ Return a list of its result, request method, headers and data."
       (should (equal (length urls) 3))
       (should (string-suffix-p "&pageToken=P%2F2" (nth 1 urls))))))
 
+(ert-deftest org-sync-gtasks-agenda-test/not-agenda-file ()
+  "Signal an error before accessing Google Tasks."
+  (let (accessed)
+    (cl-letf (((symbol-function 'org-sync-gtasks--default-tasklist-id)
+               (lambda () (setq accessed t) (error "Accessed"))))
+      (org-sync-gtasks--test-with-org-buffer
+       :input
+       "* TASK
+"
+       :target
+       (with-mock
+         (stub org-agenda-files => (list "/another/agenda.org"))
+         (should-error (org-sync-gtasks-agenda) :type 'user-error))
+       :output
+       "\\`\\* TASK
+\\'"))
+    (should-not accessed)))
+
 ;;; org-sync-gtasks-test.el ends here
