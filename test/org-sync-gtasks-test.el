@@ -192,6 +192,7 @@ DEADLINE: .*
 :GTASKS-COMPLETED: .*
 :GTASKS-DELETED: .*
 :GTASKS-HIDDEN: .*
+:GTASKS-SYNCED: .*
 :END:
 ")))))
 
@@ -211,6 +212,7 @@ DEADLINE: .*
 :GTASKS-TASKLIST-ID: TEST-TASKLIST-ID
 :GTASKS-ID: TEST-TASK-ID
 :GTASKS-ETAG: TEST-ETAG
+:GTASKS-SYNCED: .*
 :END:
 ")
     (:input
@@ -223,6 +225,7 @@ DEADLINE: .*
 :GTASKS-TASKLIST-ID: TEST-TASKLIST-ID
 :GTASKS-ID: TEST-TASK-ID
 :GTASKS-ETAG: TEST-ETAG
+:GTASKS-SYNCED: .*
 :END:
 "))))
 
@@ -278,120 +281,6 @@ DEADLINE: <2022-04-01 Fri>
              "title of task"))))
 
 
-(ert-deftest org-sync-gtasks--headline-modified-p-test/same-title ()
-  "The headline is same"
-  (org-sync-gtasks--test-with-org-buffer
-   :input
-   "* TODO TITLE
-:PROPERTIES:
-:GTASKS-STATUS: needsAction
-:END:
-"
-   :target
-   (should (eq (org-sync-gtasks--headline-modified-p
-                (ht ("title" "TITLE") ("status" "needsAction")))
-               nil))
-   :output
-   ""))
-
-(ert-deftest org-sync-gtasks--headline-modified-p-test/modified-title ()
-  "The headline is modified"
-  (org-sync-gtasks--test-with-org-buffer
-   :input
-   "* TODO NEW TITLE
-:PROPERTIES:
-:GTASKS-STATUS: needsAction
-:END:
-"
-   :target
-   (should (eq (org-sync-gtasks--headline-modified-p
-                (ht ("title" "TITLE") ("status" "needsAction")))
-               t))
-   :output
-   ""))
-
-(ert-deftest org-sync-gtasks--headline-modified-p-test/same-todo-status ()
-  "Is the headline modified?"
-  (org-sync-gtasks--test-with-org-buffer
-   :input
-   "* TODO TITLE
-"
-   :target
-   (should (eq (org-sync-gtasks--headline-modified-p
-                (ht ("title" "TITLE") ("status" "needsAction")))
-               nil)) ; modified
-   :output
-   ""))
-
-(ert-deftest org-sync-gtasks--headline-modified-p-test/not-same-todo-status ()
-  "Is the headline modified?"
-  (org-sync-gtasks--test-with-org-buffer
-   :input
-   "* TODO TITLE
-"
-   :target
-   (should (eq (org-sync-gtasks--headline-modified-p
-                (ht ("title" "TITLE") ("status" "completed")))
-               t))
-   :output
-   ""))
-
-(ert-deftest org-sync-gtasks--headline-modified-p-test/same-done-status ()
-  "Is the headline modified?"
-  (org-sync-gtasks--test-with-org-buffer
-   :input
-   "* DONE TITLE
-"
-   :target
-   (should (eq (org-sync-gtasks--headline-modified-p
-                (ht ("title" "TITLE") ("status" "completed")))
-               nil))
-   :output
-   ""))
-
-(ert-deftest org-sync-gtasks--headline-modified-p-test/not-same-done-status ()
-  "Is the headline modified?"
-  (org-sync-gtasks--test-with-org-buffer
-   :input
-   "* DONE TITLE
-"
-   :target
-   (should (eq (org-sync-gtasks--headline-modified-p
-                (ht ("title" "TITLE") ("status" "needsAction")))
-               t))
-   :output
-   ""))
-
-(ert-deftest org-sync-gtasks--headline-modified-p-test/same-deadline ()
-  "Is the headline modified?"
-  (org-sync-gtasks--test-with-org-buffer
-   :input
-   "* TODO TITLE
-DEADLINE: <2022-04-01>
-"
-   :target
-   (should (eq (org-sync-gtasks--headline-modified-p
-                (ht ("title" "TITLE") ("status" "needsAction")
-                    ("due" "2022-04-01T13:24:25.000Z")))
-               nil))
-   :output
-   ""))
-
-(ert-deftest org-sync-gtasks--headline-modified-p-test/not-same-deadline ()
-  "Is the headline modified?"
-  (org-sync-gtasks--test-with-org-buffer
-   :input
-   "* TODO TITLE
-DEADLINE: <2022-04-02>
-"
-   :target
-   (should (eq (org-sync-gtasks--headline-modified-p
-                (ht ("title" "TITLE") ("status" "needsAction")
-                    ("due" "2022-04-01T13:24:25.000Z")))
-               t))
-   :output
-   ""))
-
 (ert-deftest org-sync-gtasks-at-point-test/check-org-mode ()
   "Not in org-mode"
   (should-error (org-sync-gtasks-at-point)))
@@ -431,11 +320,12 @@ DEADLINE: <2022-04-02>
 :GTASKS-ID: TASK-ID
 :GTASKS-ETAG: ETAG
 :GTASKS-STATUS: needsAction
+:GTASKS-SYNCED: .*
 :END:
 "))
 
 (ert-deftest org-sync-gtasks-at-point-test/keep ()
-  "Do nothing"
+  "Only add the hash of the contents."
   (org-sync-gtasks--test-with-org-buffer
    :input
    "* TODO Title
@@ -458,12 +348,13 @@ DEADLINE: <2022-04-02>
                ("status" "needsAction")))
      (org-sync-gtasks-at-point))
    :output
-   "\\* TODO Title
+   "\\* TODO Title\\ +?:GTasks:
 :PROPERTIES:
 :GTASKS-TASKLIST-ID: TASKLIST-ID
 :GTASKS-ID: .*
 :GTASKS-ETAG: .*
 :GTASKS-STATUS: needsAction
+:GTASKS-SYNCED: .*
 :END:
 "))
 
@@ -505,6 +396,7 @@ DEADLINE: <2022-04-01 Fri>
 :GTASKS-ID: .*
 :GTASKS-ETAG: .*
 :GTASKS-STATUS: needsAction
+:GTASKS-SYNCED: .*
 :END:
 "))
 
@@ -532,7 +424,8 @@ DEADLINE: <2022-04-01>
                ("etag"   "ETAG")
                ("status" "needsAction")
                ("due"    "2022-04-16T00:00:00.000Z")))
-     (org-sync-gtasks-at-point))
+     (let ((org-sync-gtasks--conflict-function (lambda (_) 'pull)))
+       (org-sync-gtasks-at-point)))
    :output
    "\\* TODO Title\\ +?:GTasks:
 DEADLINE: <2022-04-16 Sat>
@@ -541,6 +434,7 @@ DEADLINE: <2022-04-16 Sat>
 :GTASKS-ID: .*
 :GTASKS-ETAG: .*
 :GTASKS-STATUS: needsAction
+:GTASKS-SYNCED: .*
 :END:
 "))
 
@@ -607,6 +501,7 @@ DEADLINE: <2022-04-16 Sat>
 :GTASKS-ID: TASK-ID
 :GTASKS-ETAG: ETAG
 :GTASKS-STATUS: completed
+:GTASKS-SYNCED: .*
 :END:
 "))
 
@@ -694,6 +589,7 @@ Ref: https://github.com/bzg/org-mode/blob/6d73cd34a07796c33f9435bfc8c9a19e67656c
 :GTASKS-ID: TASK-ID
 :GTASKS-ETAG: ETAG
 :GTASKS-STATUS: needsAction
+:GTASKS-SYNCED: .*
 :END:
 "))
 
@@ -901,5 +797,222 @@ Return a list of its result, request method, headers and data."
             (set-buffer-modified-p nil)
             (kill-buffer))
         (delete-file file)))))
+
+;; Tests of changes on both sides
+(defun org-sync-gtasks--test-gtask (&rest plist)
+  "Return a task whose values are overridden by PLIST."
+  (let ((gtask (ht ("title" "Title") ("id" "ID") ("etag" "ETAG")
+                   ("status" "needsAction"))))
+    (while plist
+      (ht-set! gtask (pop plist) (pop plist)))
+    gtask))
+
+(defmacro org-sync-gtasks--test-synced (gtask &rest body)
+  "Run BODY at a headline which has been synchronized with GTASK."
+  (declare (indent 1))
+  `(with-temp-buffer
+     (let ((org-agenda-files nil))
+       (org-mode)
+       (insert "* TODO Title\n")
+       (goto-char (point-min))
+       (org-sync-gtasks--update-todo-headline "LIST" ,gtask)
+       ,@body)))
+
+(defun org-sync-gtasks--test-sync (gtask &optional answer)
+  "Synchronize the headline with GTASK, and answer ANSWER to a conflict.
+Return a list of whether it was a conflict and the task sent to Google Tasks."
+  (let* (asked sent
+         (org-sync-gtasks--conflict-function
+          (lambda (_) (setq asked t) answer)))
+    (cl-letf (((symbol-function 'org-sync-gtasks--api-tasks-get)
+               (lambda (&rest _) gtask))
+              ((symbol-function 'org-sync-gtasks--api-tasks-patch)
+               (lambda (_list _id task)
+                 (setq sent (json-parse-string (json-serialize task)))
+                 ;; Google Tasks returns the updated task.
+                 (let ((new (ht-copy sent)))
+                   (dolist (key '("due" "notes"))
+                     (when (member (ht-get new key) '(:null ""))
+                       (ht-remove! new key)))
+                   (ht-set! new "etag" "PATCHED")
+                   new))))
+      (org-sync-gtasks-at-point)
+      (list asked sent))))
+
+(ert-deftest org-sync-gtasks-sync-test/keep ()
+  "Nothing is changed."
+  (let ((gtask (org-sync-gtasks--test-gtask
+                "notes" "a\nb" "due" "2022-04-01T00:00:00.000Z")))
+    (org-sync-gtasks--test-synced gtask
+      (let ((before (buffer-string)))
+        (should (equal (org-sync-gtasks--test-sync gtask) '(nil nil)))
+        (should (equal (buffer-string) before))))))
+
+(ert-deftest org-sync-gtasks-sync-test/one-side ()
+  "Changes on one side are sent to the other side without asking."
+  (org-sync-gtasks--test-synced (org-sync-gtasks--test-gtask)
+    ;; Google Tasks
+    (let ((gtask (org-sync-gtasks--test-gtask "etag" "E2" "title" "Remote")))
+      (should (equal (org-sync-gtasks--test-sync gtask) '(nil nil)))
+      (should (equal (org-entry-get nil "ITEM") "Remote"))
+      ;; Org
+      (org-edit-headline "Local")
+      (pcase-let ((`(,asked ,sent) (org-sync-gtasks--test-sync gtask)))
+        (should-not asked)
+        (should (equal (ht-get sent "title") "Local"))
+        (should (equal (org-entry-get nil "GTASKS-ETAG") "PATCHED"))))))
+
+(ert-deftest org-sync-gtasks-sync-test/both-sides ()
+  "Ask which to keep, and never lose changes silently."
+  (dolist (answer '(nil pull push))
+    (org-sync-gtasks--test-synced (org-sync-gtasks--test-gtask)
+      (org-edit-headline "Local")
+      (let ((before (buffer-string)))
+        (pcase-let ((`(,asked ,sent)
+                     (org-sync-gtasks--test-sync
+                      (org-sync-gtasks--test-gtask "etag" "E2" "title" "Remote")
+                      answer)))
+          (should asked)
+          (should (equal (and sent (ht-get sent "title"))
+                         (if (eq answer 'push) "Local")))
+          (should (equal (org-entry-get nil "ITEM")
+                         (if (eq answer 'pull) "Remote" "Local")))
+          (unless answer
+            (should (equal (buffer-string) before))))))))
+
+(ert-deftest org-sync-gtasks-sync-test/old-version ()
+  "Headlines synchronized by an older version have no hash."
+  (org-sync-gtasks--test-synced (org-sync-gtasks--test-gtask "notes" "line1")
+    (org-entry-delete nil "GTASKS-SYNCED")
+    ;; The notes were broken by a newline.  Do not send them.
+    (should (equal (org-sync-gtasks--test-sync
+                    (org-sync-gtasks--test-gtask "notes" "line1\nline2"))
+                   '(t nil)))
+    ;; The hash is added if the contents are same.
+    (should (equal (org-sync-gtasks--test-sync
+                    (org-sync-gtasks--test-gtask "notes" "line1"))
+                   '(nil nil)))
+    (should (org-entry-get nil "GTASKS-SYNCED"))))
+
+(ert-deftest org-sync-gtasks-sync-test/notes ()
+  "Notes with newlines and backslashes do not break the property drawer."
+  (let ((notes "line1\n:END:\n* line3 C:\\new \\\\ 日本語"))
+    (org-sync-gtasks--test-synced (org-sync-gtasks--test-gtask "notes" notes)
+      (should (equal (org-sync-gtasks--get-notes) notes))
+      (should (equal (org-entry-get nil "GTASKS-ID") "ID"))
+      (should (equal (count-matches "^\\*" (point-min) (point-max)) 1))
+      (should (equal (ht-get (org-sync-gtasks--make-task-from-headline) "notes")
+                     notes))
+      ;; Deleted in Google Tasks
+      (org-sync-gtasks--test-sync (org-sync-gtasks--test-gtask "etag" "E2"))
+      (should-not (org-entry-get nil "GTASKS-NOTES")))))
+
+(ert-deftest org-sync-gtasks-sync-test/deadline ()
+  "The time and the repeater are kept, and deleted deadlines are deleted."
+  (org-sync-gtasks--test-synced (org-sync-gtasks--test-gtask)
+    (org-back-to-heading)
+    (forward-line)
+    (insert "SCHEDULED: <2022-03-01 Tue 09:00> \
+DEADLINE: <2022-04-01 Fri 10:00-11:30 +1w -3d>\n")
+    (goto-char (point-min))
+    ;; Org to Google Tasks
+    (let ((sent (nth 1 (org-sync-gtasks--test-sync (org-sync-gtasks--test-gtask)))))
+      (should (string-prefix-p "2022-04-01T" (ht-get sent "due"))))
+    ;; Google Tasks to Org
+    (let ((system-time-locale "C"))
+      (org-sync-gtasks--test-sync
+       (org-sync-gtasks--test-gtask "etag" "E2" "due" "2022-04-05T00:00:00.000Z")))
+    (should (equal (org-entry-get nil "DEADLINE")
+                   "<2022-04-05 Tue 10:00-11:30 +1w -3d>"))
+    (should (equal (org-entry-get nil "SCHEDULED") "<2022-03-01 Tue 09:00>"))
+    ;; Deleted in Google Tasks
+    (org-sync-gtasks--test-sync (org-sync-gtasks--test-gtask "etag" "E3"))
+    (should-not (org-entry-get nil "DEADLINE"))
+    (should (equal (org-entry-get nil "SCHEDULED") "<2022-03-01 Tue 09:00>")))
+  ;; Deleted in Org
+  (let ((gtask (org-sync-gtasks--test-gtask "due" "2022-04-05T00:00:00.000Z")))
+    (org-sync-gtasks--test-synced gtask
+      (org-add-planning-info nil nil 'deadline)
+      (goto-char (point-min))
+      (should (eq (ht-get (nth 1 (org-sync-gtasks--test-sync gtask)) "due") :null))
+      (should-not (org-entry-get nil "DEADLINE")))))
+
+(ert-deftest org-sync-gtasks-sync-test/status ()
+  "The task is completed and reopened in Google Tasks."
+  (dolist (keywords '(((sequence "TODO" "|" "DONE")) ((sequence "NEXT" "|" "FIN"))))
+    (let ((org-todo-keywords keywords))
+      (with-temp-buffer
+        (org-mode)
+        (insert "* Title\n")
+        (goto-char (point-min))
+        (org-sync-gtasks--update-todo-headline "LIST" (org-sync-gtasks--test-gtask))
+        (should (equal (org-get-todo-state) (nth 1 (car keywords))))
+        (org-sync-gtasks--test-sync
+         (org-sync-gtasks--test-gtask "etag" "E2" "status" "completed"))
+        (should (equal (org-get-todo-state) (nth 3 (car keywords))))
+        ;; A completed headline is not checked until its status is changed.
+        (org-sync-gtasks--update-todo-headline "LIST" (org-sync-gtasks--test-gtask))
+        (should (equal (org-get-todo-state) (nth 1 (car keywords))))))))
+
+(ert-deftest org-sync-gtasks-sync-test/repeater ()
+  "The next deadline is sent after a repeated task is completed."
+  (let ((org-log-repeat nil)
+        (gtask (org-sync-gtasks--test-gtask
+                "etag" "E2" "status" "completed" "due" "2022-04-01T00:00:00.000Z")))
+    (org-sync-gtasks--test-synced
+        (org-sync-gtasks--test-gtask "due" "2022-04-01T00:00:00.000Z")
+      (re-search-forward "DEADLINE: <[^>]*")
+      (insert " +1w")
+      (goto-char (point-min))
+      (should (equal (org-sync-gtasks--test-sync gtask) '(nil nil)))
+      (should (org-entry-is-todo-p))
+      (ht-set! gtask "etag" (org-entry-get nil "GTASKS-ETAG"))
+      ;; GTASKS-STATUS is "completed", but the headline is open.
+      (let ((sent (nth 1 (org-sync-gtasks--test-sync gtask))))
+        (should (equal (ht-get sent "status") "needsAction"))
+        (should (string-prefix-p "2022-04-08T" (ht-get sent "due")))))))
+
+(ert-deftest org-sync-gtasks-agenda-test/conflicts ()
+  "Conflicts are left and reported without asking."
+  (org-sync-gtasks--test-synced (org-sync-gtasks--test-gtask)
+    (org-edit-headline "Local")
+    (let ((before (buffer-string))
+          (inhibit-message t))
+      (cl-letf (((symbol-function 'org-sync-gtasks--in-agenda-file-p) (lambda () t))
+                ((symbol-function 'org-sync-gtasks--default-tasklist-id)
+                 (lambda () "LIST"))
+                ((symbol-function 'org-sync-gtasks--make-tasklist-cache)
+                 (lambda (_)
+                   (ht ("ID" (org-sync-gtasks--test-gtask
+                              "etag" "E2" "title" "Remote")))))
+                ((symbol-function 'org-map-entries)
+                 (lambda (function &rest _) (funcall function)))
+                ((symbol-function 'read-char-choice)
+                 (lambda (&rest _) (error "Asked"))))
+        (should (string-match-p "both sides.*\n?.*\nLocal (" (org-sync-gtasks-agenda))))
+      (should (equal (buffer-string) before)))))
+
+(ert-deftest org-sync-gtasks--ask-conflict-test ()
+  "The differences are shown."
+  (org-sync-gtasks--test-synced (org-sync-gtasks--test-gtask)
+    (dolist (case '((?o . push) (?g . pull) (?q . nil)))
+      (let (prompt)
+        (cl-letf (((symbol-function 'read-char-choice)
+                   (lambda (p &rest _) (setq prompt p) (car case))))
+          (should (eq (org-sync-gtasks--ask-conflict
+                       (org-sync-gtasks--test-gtask "title" "Remote"))
+                      (cdr case))))
+        (should (string-match-p "Org: +Title\n +Google: Remote" prompt))
+        (should-not (string-match-p "status" prompt))))))
+
+(ert-deftest org-sync-gtasks--api-test/kill-buffer ()
+  "Response buffers are killed, even on errors."
+  (dolist (status '("200 OK" "404 Not Found"))
+    (ignore-errors
+      (org-sync-gtasks--test-api-call
+       (format "HTTP/1.1 %s\nServer: test\n\n{}" status)
+       #'org-sync-gtasks--api-tasklists-list)))
+  (should-not (seq-filter (lambda (b) (string-prefix-p " *gtasks-test*" (buffer-name b)))
+                          (buffer-list))))
 
 ;;; org-sync-gtasks-test.el ends here
