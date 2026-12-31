@@ -56,7 +56,9 @@
             (org-entry-put nil "GTASKS-HIDDEN" "true")) ; Read only parameter
         ;; TODO: links - Google Tasks dose not support it now??
         (org-back-to-heading)
-        (org-set-tags "GTasks"))))
+        (let ((tags (org-get-tags nil t)))
+          (unless (member "GTasks" tags)
+            (org-set-tags (append tags '("GTasks"))))))))
 
 (defun org-sync-gtasks--insert-todo-headline (tasklist-id gtask)
   "Make a new todo headline from GTasks' task."
@@ -90,9 +92,8 @@
         (etag     (org-entry-get nil "GTASKS-ETAG"))
         (notes    (org-entry-get nil "GTASKS-NOTES")))
     (ht-set! task "title" title)
-    (if (org-entry-is-todo-p)
-        (ht-set! task "status" "needsAction")
-      (ht-set! task "status" "completed"))
+    ;; A headline without a TODO keyword is not completed yet.
+    (ht-set! task "status" (if (org-entry-is-done-p) "completed" "needsAction"))
     (if deadline
         (ht-set! task "due" (format-time-string
                              "%Y-%m-%dT%H:%M:00.000Z"
@@ -244,7 +245,7 @@ Deleted GTasks tasks are also needed to update to change stautus."
         (org-entry-properties nil))
   ;; Remove the GTasks tag
   (org-back-to-heading)
-  (org-set-tags nil))
+  (org-set-tags (remove "GTasks" (org-get-tags nil t))))
 
 (provide 'org-sync-gtasks)
 ;;; org-sync-gtasks.el ends here

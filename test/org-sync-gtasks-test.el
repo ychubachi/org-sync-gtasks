@@ -789,4 +789,56 @@ Return a list of its result, request method, headers and data."
                    "HTTP/1.1 403 Forbidden\nServer: test\n\n{\"error\": {\"message\": \"API is disabled\"}}"
                    (lambda () (org-sync-gtasks--api-tasklists-list))))))))
 
+(ert-deftest org-sync-gtasks--make-task-from-headline-test/status ()
+  "Only DONE headlines are completed."
+  (dolist (pair '(("* TITLE\n" . "needsAction")
+                  ("* TODO TITLE\n" . "needsAction")
+                  ("* DONE TITLE\n" . "completed")))
+    (with-temp-buffer
+      (org-mode)
+      (insert (car pair))
+      (goto-char (point-min))
+      (should (equal (ht-get (org-sync-gtasks--make-task-from-headline) "status")
+                     (cdr pair))))))
+
+(ert-deftest org-sync-gtasks-test/keep-tags ()
+  "Other tags are kept, and inherited tags are not copied."
+  (with-temp-buffer
+    (org-mode)
+    (insert "* Parent :inherited:\n** TODO Title :work:urgent:\n")
+    (goto-char (point-min))
+    (org-next-visible-heading 1)
+    (let ((gtask (ht ("title" "Title") ("id" "TASK-ID") ("etag" "ETAG")
+                     ("status" "needsAction"))))
+      ;; The tag is not duplicated by the second update.
+      (dotimes (_ 2)
+        (org-sync-gtasks--update-todo-headline "TASKLIST-ID" gtask)
+        (should (equal (org-get-tags nil t) '("work" "urgent" "GTasks")))))
+    (with-mock
+      (stub org-sync-gtasks--api-tasks-delete => nil)
+      (org-sync-gtasks-unsync-at-point))
+    (should (equal (org-get-tags nil t) '("work" "urgent")))
+    (should-not (org-entry-get nil "GTASKS-ID"))))
+
+(ert-deftest org-sync-gtasks--api-tasks-list-test/pages ()
+  "All pages are retrieved."
+  (let (urls)
+    (cl-letf (((symbol-function 'org-sync-gtasks--access-token)
+               (lambda () "ACCESS"))
+              ((symbol-function 'org-sync-gtasks--url-retrieve)
+               (lambda (_token url &rest _)
+                 (push url urls)
+                 (with-current-buffer (generate-new-buffer " *gtasks-test*")
+                   (insert "HTTP/1.1 200 OK\nServer: test\n\n"
+                           (pcase (length urls)
+                             (1 "{\"items\": [{\"id\": \"A\"}], \"nextPageToken\": \"P/2\"}")
+                             (2 "{\"nextPageToken\": \"P3\"}")
+                             (_ "{\"items\": [{\"id\": \"B\"}]}")))
+                   (current-buffer)))))
+      (should (equal (sort (ht-keys (org-sync-gtasks--make-tasklist-cache "LIST"))
+                           #'string<)
+                     '("A" "B")))
+      (should (equal (length urls) 3))
+      (should (string-suffix-p "&pageToken=P%2F2" (nth 1 urls))))))
+
 ;;; org-sync-gtasks-test.el ends here
