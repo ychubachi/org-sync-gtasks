@@ -88,7 +88,8 @@ Remove the deadline if DATE is nil."
               (org-todo (car org-done-keywords)))
              (t nil))))
         (if (ht-get gtask "completed")
-            (org-entry-put nil "GTASKS-COMPLETED" (ht-get gtask "completed")))
+            (org-entry-put nil "GTASKS-COMPLETED" (ht-get gtask "completed"))
+          (org-entry-delete nil "GTASKS-COMPLETED"))
         (if (ht-get gtask "deleted")
             (org-entry-put nil "GTASKS-DELETED" "true"))
         (if (ht-get gtask "hidden")
@@ -102,6 +103,15 @@ Remove the deadline if DATE is nil."
         (let ((tags (org-get-tags nil t)))
           (unless (member "GTasks" tags)
             (org-set-tags (append tags '("GTasks"))))))))
+
+(defun org-sync-gtasks--remove-properties ()
+  "Remove the properties and the tag of Google Tasks from the headline."
+  (mapc (lambda (x)
+          (if (string-match "^GTASKS-" (car x))
+              (org-entry-delete nil (car x))))
+        (org-entry-properties nil))
+  (org-back-to-heading)
+  (org-set-tags (remove "GTasks" (org-get-tags nil t))))
 
 (defun org-sync-gtasks--insert-todo-headline (tasklist-id gtask)
   "Make a new todo headline from GTasks' task."
@@ -122,9 +132,13 @@ Remove the deadline if DATE is nil."
     table))
 
 (defun org-sync-gtasks--get-gtask-from-cache-or-api (tasklist-id task-id cache)
+  "Return the task of TASK-ID in CACHE or the task list of TASKLIST-ID.
+A task which is not found is treated as a deleted task."
   (if (and cache (ht-get cache task-id))
       (ht-get cache task-id)
-    (org-sync-gtasks--api-tasks-get tasklist-id task-id)))
+    (condition-case nil
+        (org-sync-gtasks--api-tasks-get tasklist-id task-id)
+      (org-sync-gtasks-not-found (ht ("deleted" t))))))
 
 (defun org-sync-gtasks--make-task-from-headline ()
   "Make gtask as a hash table from the headline properties."
@@ -190,7 +204,7 @@ Use the status and the deadline of GTASK so that this is found as a change."
 
 (defun org-sync-gtasks--compare (gtask)
   "Decide how to synchronize the headline with GTASK.
-Return one of the symbols `keep', `pull', `push' and `conflict'.
+Return one of the symbols `keep', `pull', `push', `conflict' and `deleted'.
 
 The GTASKS-ETAG property tells whether the task was changed in Google Tasks, and
 the GTASKS-SYNCED property tells whether the headline was changed in Org."
@@ -201,6 +215,7 @@ the GTASKS-SYNCED property tells whether the headline was changed in Org."
                                      (ht-get gtask "etag"))))
          (local-changed (not (equal synced (org-sync-gtasks--state-hash local)))))
     (cond
+     ((eq (ht-get gtask "deleted") t) 'deleted)
      ((equal local remote)
       ;; Only the properties or the TODO keyword may need to be updated.
       (if (or remote-changed local-changed (not (org-get-todo-state)))
@@ -236,9 +251,27 @@ Return `push', `pull' or nil."
       (?o 'push)
       (?g 'pull))))
 
-(defvar org-sync-gtasks--conflict-function #'org-sync-gtasks--ask-conflict
-  "Function called with a Google Tasks task when both sides were changed.
-It returns `push', `pull', or nil to leave both sides unchanged.")
+(defun org-sync-gtasks--ask-deleted ()
+  "Ask what to do with the headline whose task was deleted in Google Tasks.
+Return `unlink', `insert' or nil."
+  (pcase (read-char-choice
+          (format "\"%s\" is deleted or not found in Google Tasks.
+\(u)nlink the headline, (a)dd it to Google Tasks again, or (q)uit? "
+                  (org-entry-get nil "ITEM"))
+          '(?u ?a ?q))
+    (?u 'unlink)
+    (?a 'insert)))
+
+(defun org-sync-gtasks--ask (action gtask)
+  "Ask how to resolve ACTION, `conflict' or `deleted', of GTASK."
+  (if (eq action 'deleted)
+      (org-sync-gtasks--ask-deleted)
+    (org-sync-gtasks--ask-conflict gtask)))
+
+(defvar org-sync-gtasks--resolve-function #'org-sync-gtasks--ask
+  "Function to decide what to do when it cannot be decided automatically.
+It is called with `conflict' or `deleted', and the task.  It returns `push',
+`pull', `unlink', `insert', or nil to leave both sides unchanged.")
 
 (defun org-sync-gtasks--in-agenda-file-p ()
   "Return non-nil if the current buffer visits one of the Org agenda files."
@@ -283,16 +316,20 @@ not same | changed     -> Ask which to keep.
 org-sync-gtasks-agenda will insert this task again.  Continue? ")))
       (user-error "GTasks: Canceled"))
   ;; Check TASKLIST-ID
-  (if (eq tasklist-id nil)
-      (setq tasklist-id (org-sync-gtasks--get-or-default-tasklist-id)))
+  (setq tasklist-id (or (org-entry-get nil "GTASKS-TASKLIST-ID")
+                        tasklist-id
+                        (org-sync-gtasks--get-or-default-tasklist-id)))
   ;; Update Org headline if needed.
   (let* ((task (org-sync-gtasks--make-task-from-headline))
          (task-id (ht-get task "id")))
     (org-sync-gtasks--update-todo-headline
      tasklist-id
      (cond
-      ;; If the headline is DONE and its status is completed, do nothing.
-      ((and (org-entry-is-done-p)
+      ;; Do not request every completed task one by one.  Tasks reopened in
+      ;; Google Tasks are in the cache.
+      ((and cache
+            (not (and task-id (ht-get cache task-id)))
+            (org-entry-is-done-p)
             (equal (org-entry-get nil "GTASKS-STATUS") "completed"))
        (message "GTasks: Completed %s" (ht-get task "title"))
        nil)
@@ -305,8 +342,8 @@ org-sync-gtasks-agenda will insert this task again.  Continue? ")))
        (let* ((gtask (org-sync-gtasks--get-gtask-from-cache-or-api
                       tasklist-id task-id cache)))
          (pcase (let ((action (org-sync-gtasks--compare gtask)))
-                  (if (eq action 'conflict)
-                      (funcall org-sync-gtasks--conflict-function gtask)
+                  (if (memq action '(conflict deleted))
+                      (funcall org-sync-gtasks--resolve-function action gtask)
                     action))
            ;; Update the headline.
            ('pull
@@ -317,6 +354,21 @@ org-sync-gtasks-agenda will insert this task again.  Continue? ")))
             (message "GTasks: Patch %s" (ht-get task "title"))
             (ht-set! task "etag" (ht-get gtask "etag"))
             (org-sync-gtasks--api-tasks-patch tasklist-id task-id task))
+           ;; The task was deleted in Google Tasks.
+           ('unlink
+            (message "GTasks: Unlink %s" (ht-get task "title"))
+            (org-sync-gtasks--remove-properties)
+            nil)
+           ('insert
+            (message "GTasks: Insert %s" (ht-get task "title"))
+            (let ((new (org-sync-gtasks--make-task-from-headline)))
+              (dolist (key '("id" "etag"))
+                (ht-remove! new key))
+              (when (eq (ht-get new "due") :null)
+                (ht-remove! new "due"))
+              (setq new (org-sync-gtasks--api-tasks-insert tasklist-id new))
+              (org-sync-gtasks--remove-properties)
+              new))
            ;; Otherwise, do nothing.
            (_
             (message "GTasks: Keep %s" (ht-get task "title"))
@@ -341,18 +393,26 @@ Deleted GTasks tasks are also needed to update to change stautus."
   ;; Make a list of GTASKS-ID by looking up all org TODO headlines in agenda.
   (let* ((tasklist-id (org-sync-gtasks--default-tasklist-id))
          (cache       (org-sync-gtasks--make-tasklist-cache tasklist-id))
-         (conflicts   nil)
-         ;; Do not ask many times.  Leave the conflicts and report them.
-         (org-sync-gtasks--conflict-function
-          (lambda (_gtask)
-            (push (format "%s (%s)" (org-entry-get nil "ITEM") (buffer-name))
-                  conflicts)
+         (problems    nil)
+         (report (lambda (text)
+                   (push (format "%s (%s): %s"
+                                 (org-entry-get nil "ITEM") (buffer-name) text)
+                         problems)))
+         ;; Do not ask many times.  Leave the headlines and report them.
+         (org-sync-gtasks--resolve-function
+          (lambda (action _gtask)
+            (funcall report (if (eq action 'deleted)
+                                "deleted in Google Tasks"
+                              "changed on both sides"))
             nil)))
     ;; Update todo headlines with valid GTASKS-ID.
     (org-map-entries
      (lambda ()
        (when-let ((gtasks-id (org-entry-get nil "GTASKS-ID")))
-         (org-sync-gtasks-at-point tasklist-id cache)
+         ;; An error of a headline does not stop the others.
+         (condition-case err
+             (org-sync-gtasks-at-point tasklist-id cache)
+           (error (funcall report (error-message-string err))))
          (ht-remove! cache gtasks-id))) ; Remove this todo.
      "+TODO={.+}"
      'agenda)
@@ -363,10 +423,10 @@ Deleted GTasks tasks are also needed to update to change stautus."
         (org-sync-gtasks--insert-todo-headline
          tasklist-id
          (ht-get cache gtasks-id))))
-    (if conflicts
-        (message "GTasks: Done, except for the headlines changed on both sides.  \
+    (if problems
+        (message "GTasks: Done, except for these headlines.  \
 Use org-sync-gtasks-at-point on them:\n%s"
-                 (string-join (nreverse conflicts) "\n"))
+                 (string-join (nreverse problems) "\n"))
       (message "GTasks: Done"))))
 
 ;;;###autoload
@@ -381,17 +441,13 @@ Use org-sync-gtasks-at-point on them:\n%s"
                 (org-entry-get nil "GTASKS-ID")))
       (error "This is not GTasks task"))
   ;; Delete the GTasks task
-  (org-sync-gtasks--api-tasks-delete
-   (org-entry-get nil "GTASKS-TASKLIST-ID")
-   (org-entry-get nil "GTASKS-ID"))
-  ;; Remove GTasks properties
-  (mapc (lambda (x)
-          (if (string-match "^GTASKS-" (car x))
-              (org-entry-delete nil (car x))))
-        (org-entry-properties nil))
-  ;; Remove the GTasks tag
-  (org-back-to-heading)
-  (org-set-tags (remove "GTasks" (org-get-tags nil t))))
+  (condition-case nil
+      (org-sync-gtasks--api-tasks-delete
+       (org-entry-get nil "GTASKS-TASKLIST-ID")
+       (org-entry-get nil "GTASKS-ID"))
+    (org-sync-gtasks-not-found
+     (message "GTasks: The task was already deleted")))
+  (org-sync-gtasks--remove-properties))
 
 (provide 'org-sync-gtasks)
 ;;; org-sync-gtasks.el ends here
