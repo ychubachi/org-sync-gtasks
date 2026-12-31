@@ -20,6 +20,10 @@ If you edit the task in Google Tasks, running this command again pulls the
 changes into your Org TODO headline.  If you edit the Org TODO headline instead,
 running the command updates the task in Google Tasks.
 
+If you use Org agenda files, the command asks for confirmation before it adds a
+new task from any other file, because =org-sync-gtasks-agenda= does not find the
+headline there and inserts the same task again.
+
 =M-x org-sync-gtasks-agenda= applies =org-sync-gtasks-at-point= to all TODO
 headlines that have the GTASKS-ID property in your Org agenda files.  In
 addition, new tasks in Google Tasks that are not in your Org agenda files are
