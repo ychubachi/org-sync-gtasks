@@ -161,6 +161,14 @@ not same | ---      -> Get it from remote.
   ;; Check the headline has ITEM
   (if (not (org-entry-get nil "ITEM"))
       (error "Please use this command at a non-empty Org header"))
+  ;; Confirm before adding a new task from a file `org-sync-gtasks-agenda' does
+  ;; not search.  There is no such problem if no agenda files are set.
+  (if (and (not (org-entry-get nil "GTASKS-ID"))
+           (org-agenda-files t)
+           (not (org-sync-gtasks--in-agenda-file-p))
+           (not (y-or-n-p "This file is not an Org agenda file, so \
+org-sync-gtasks-agenda will insert this task again.  Continue? ")))
+      (user-error "GTasks: Canceled"))
   ;; Check TASKLIST-ID
   (if (eq tasklist-id nil)
       (setq tasklist-id (org-sync-gtasks--get-or-default-tasklist-id)))
