@@ -1,10 +1,21 @@
-;;; org-sync-gtasks-api.el --- Google Tasks API fuctions -*- lexical-binding: t -*-
+;;; org-sync-gtasks-api.el --- Google Tasks API functions -*- lexical-binding: t -*-
 
+;;; Commentary:
+;; Thin wrappers of the Google Tasks API.  Requests are hash tables or plists that
+;; `json-serialize' understands, and responses are hash tables.
+;; See URL https://developers.google.com/tasks/reference/rest
+
+;;; Code:
 (require 'url)
 (require 'ht)
 (require 'org-sync-gtasks-auth)
 
-;;; Google Tasks API related functions.
+(define-error 'org-sync-gtasks-not-found "GTasks: Not found")
+
+(defconst org-sync-gtasks--api-url "https://tasks.googleapis.com/tasks/v1/"
+  "The base URL of the Google Tasks API.")
+
+;;; Requests
 (defun org-sync-gtasks--url-retrieve (token url &optional request-method request-data)
   "Retrieve URL with the access token TOKEN and return the response buffer.
 REQUEST-METHOD defaults to GET.  REQUEST-DATA is an encoded JSON string."
@@ -22,32 +33,25 @@ REQUEST-METHOD defaults to GET.  REQUEST-DATA is an encoded JSON string."
         (error "GTasks: No response from %s" url))))
 
 (defun org-sync-gtasks--parse-http-response (buffer)
-  "This function parses a buffer as an HTTP response. See RFC 2616.
-
-This returns a plist of :status, :reason, :header and :body."
-  (let (status reason header body)
-    ;; decode coding
-    (with-current-buffer buffer
-      ;; parse RFC2616
+  "Parse BUFFER as an HTTP response.  See RFC 2616.
+Return a plist of :status, :reason, :header and :body."
+  (with-current-buffer buffer
+    (let (status reason header)
       (goto-char (point-min))
-      ;; status-line
+      ;; Status line
       (looking-at "^HTTP/[^ ]+ \\([0-9]+\\) ?\\(.*\\)$")
-      (setq status (string-to-number (match-string 1)))
-      (setq reason (match-string 2))
+      (setq status (string-to-number (match-string 1))
+            reason (match-string 2))
       (forward-line)
-      ;; headers
+      ;; Headers
       (while (not (looking-at "^$"))
         (looking-at "^\\([^:]+\\): \\(.*\\)$")
         (push (cons (match-string 1) (match-string 2)) header)
         (forward-line))
-      ;; CRLF
+      ;; Skip the empty line before the body
       (forward-line)
-      ;; message-body
-      (setq body (buffer-substring (point) (point-max)))
-      ;; return results
-      (list :status status :reason reason :header header :body body))))
-
-(define-error 'org-sync-gtasks-not-found "GTasks: Not found")
+      (list :status status :reason reason :header header
+            :body (buffer-substring (point) (point-max))))))
 
 (defun org-sync-gtasks--error-message (body)
   "Return the reason of the error in BODY, a response of Google API."
@@ -55,190 +59,75 @@ This returns a plist of :status, :reason, :header and :body."
         (ht-get (ht-get (json-parse-string body) "error") "message"))
       "no details"))
 
-(defmacro org-sync-gtasks--api (url &optional request-method request-data)
-  "This is a macro for Google Tasks API request.
-REQUEST-DATA is any emacs lisp object that json-serialize understands.
+(defun org-sync-gtasks--api (path method &optional data)
+  "Send a request to PATH of the Google Tasks API and return the response.
+METHOD is an HTTP method.  DATA is an object that `json-serialize' understands.
+Return nil if the response has no content.  Signal `org-sync-gtasks-not-found'
+if the status is 404, and `error' if the request failed for other reasons."
+  (let* ((url (concat org-sync-gtasks--api-url path))
+         (buffer (org-sync-gtasks--url-retrieve
+                  (org-sync-gtasks--access-token) url method
+                  (when data
+                    (encode-coding-string (json-serialize data) 'utf-8))))
+         (response (unwind-protect
+                       (org-sync-gtasks--parse-http-response buffer)
+                     (kill-buffer buffer)))
+         (status (plist-get response :status))
+         (body (decode-coding-string (plist-get response :body) 'utf-8)))
+    (pcase status
+      (200 (json-parse-string body))
+      (204 nil)
+      (404 (signal 'org-sync-gtasks-not-found
+                   (list (org-sync-gtasks--error-message body) url)))
+      (_ (error "GTasks: HTTP error: %s (%s)\n%s\nurl=%s\nrequest method=%s\nrequest data=%s"
+                status (plist-get response :reason)
+                (org-sync-gtasks--error-message body) url method data)))))
 
-Usage: TODO
-"
-  `(let* ((result)
-          (response-buffer
-           (org-sync-gtasks--url-retrieve
-	    (org-sync-gtasks--access-token)
-	    ,url
-	    ,request-method
-	    (if ,request-data
-		(encode-coding-string (json-serialize ,request-data) 'utf-8))))
-	  (response (unwind-protect
-	                (org-sync-gtasks--parse-http-response response-buffer)
-	              (kill-buffer response-buffer)))
-          (status (plist-get response :status))
-          (reason (plist-get response :reason))
-	  (body (decode-coding-string (plist-get response :body) 'utf-8)))
-     ;; (message "org-sync-gtasks--api %s %s" ,request-method ,url)
-     ;; Error in HTTP response
-     (if (not (memq status '(200 204)))
-         (progn
-           (if (eq status 404)
-               (signal 'org-sync-gtasks-not-found
-                       (list (org-sync-gtasks--error-message body) ,url)))
-           (error
-            "GTask HTTP error: %s (%s)\n%s\nurl=%s\nrequest method=%s\nrequest data=%s"
-            status reason (org-sync-gtasks--error-message body) ,url ,request-method ,request-data)))
-     :status status :reason reason
-     ;; Error in HTTP response body
-     (if (eq status 204)
-         (setq result nil) ; 'No content'
-       (progn
-         (setq result (json-parse-string body))
-         ;; Errors in JSON response
-         (let ((error-data (ht-get result "error")))
-           (if error-data
-               (error "GTask API error: %s (%s)"
-                      (ht-get error-data "message")
-                      error-data)))))
-     result))
-
+;;; Task lists
 (defun org-sync-gtasks--api-tasklists-list ()
-  "Creates a new task list and adds it to the authenticated user's task lists.
+  "Return the task lists of the authenticated user."
+  (org-sync-gtasks--api "users/@me/lists" "GET"))
 
-See URL https://developers.google.com/tasks/reference/rest/v1/tasklists/list"
-  (org-sync-gtasks--api "https://tasks.googleapis.com/tasks/v1/users/@me/lists"
-	                "GET"))
+(defun org-sync-gtasks--api-tasklists-insert (tasklist)
+  "Create TASKLIST, for example \\='(:title \"My Tasklist\"), and return it."
+  (org-sync-gtasks--api "users/@me/lists" "POST" tasklist))
 
-;; Test case:
-;; (org-sync-gtasks--api-tasklists-list)
-;; => #s(hash-table size 3 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#taskLists" "etag" "\"LTczMzUyMzE3Nw\"" "items" [#s(hash-table size 6 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#taskList" "id" "MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow" "etag" "\"LTE0MDA4ODA3NTY\"" "title" "Tasklist" "updated" "2022-03-21T12:42:40.530Z" "selfLink" "https://www.googleapis.com/tasks/v1/users/@me/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow"))]))
-
-(defun org-sync-gtasks--api-tasklists-insert (tasklist-id)
-  "Creates a new task list and adds it to the authenticated user's task lists.
-
-TASKLIST is a tasklist object. This returns response in JSON strings.
-See URL https://developers.google.com/tasks/reference/rest/v1/tasklists/insert
-
-Usage:
-  (org-sync-gtasks--api-tasklists-insert \\='(:title \"My Tasklist\"))
-  (org-sync-gtasks--api-tasklists-insert \\='((title . \"My Tasklist\")))
-"
-  (org-sync-gtasks--api "https://tasks.googleapis.com/tasks/v1/users/@me/lists"
-	                "POST"
-	                tasklist-id))
-
-;; Test Case:
-;; (org-sync-gtasks--api-tasklists-list)
-;; => #s(hash-table size 3 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#taskLists" "etag" "\"MjMzMzgxMDU4\"" "items" [#s(hash-table size 6 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#taskList" "id" "MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow" "etag" "\"LTEzOTEwMzYxODY\"" "title" "Tasklist" "updated" "2022-03-21T15:26:45.688Z" "selfLink" "https://www.googleapis.com/tasks/v1/users/@me/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow"))]))
-
-;; (org-sync-gtasks--api-tasklists-insert '(:title "My Tasklist"))
-;; => #s(hash-table size 6 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#taskList" "id" "SjVxWVYyS0V6VS1qbHZvQQ" "etag" "\"LTEzNDU3MDgwNzk\"" "title" "My Tasklist" "updated" "2022-03-22T04:02:13.325Z" "selfLink" "https://www.googleapis.com/tasks/v1/users/@me/lists/SjVxWVYyS0V6VS1qbHZvQQ"))
-
-;; (org-sync-gtasks--api-tasklists-insert '(:title "楽しいお仕事一覧"))
-;; => #s(hash-table size 6 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#taskList" "id" "dUxIS2F5ckxWTnlsa3NvRQ" "etag" "\"LTEzNDU2Nzc3OTY\"" "title" "楽しいお仕事一覧" "updated" "2022-03-22T04:02:43.458Z" "selfLink" "https://www.googleapis.com/tasks/v1/users/@me/lists/dUxIS2F5ckxWTnlsa3NvRQ"))
-
-(defun org-sync-gtasks--api-tasks-list (tasklist)
-  "Returns all tasks in the specified task list.
-
-See URL https://developers.google.com/tasks/reference/rest/v1/tasks/list"
-  (let* ((base (format "https://tasks.googleapis.com/tasks/v1/lists/%s/tasks?maxResults=100"
-                       tasklist))
-         (result (org-sync-gtasks--api base "GET"))
+;;; Tasks
+(defun org-sync-gtasks--api-tasks-list (tasklist-id)
+  "Return all tasks in the task list of TASKLIST-ID."
+  (let* ((path (format "lists/%s/tasks?maxResults=100" tasklist-id))
+         (result (org-sync-gtasks--api path "GET"))
          (items (ht-get result "items"))
          (page-token (ht-get result "nextPageToken")))
     ;; Collect the items in the rest of the pages.
     (while page-token
-      (let* ((url (concat base "&pageToken=" (url-hexify-string page-token)))
-             (page (org-sync-gtasks--api url "GET")))
+      (let ((page (org-sync-gtasks--api
+                   (concat path "&pageToken=" (url-hexify-string page-token))
+                   "GET")))
         (setq items (vconcat items (ht-get page "items"))
               page-token (ht-get page "nextPageToken"))))
     (ht-set! result "items" items)
     (ht-remove! result "nextPageToken")
     result))
 
-;; Test case:
-;; (org-sync-gtasks--api-tasks-list "MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow") =>
-;; #s(hash-table size 3 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#tasks" "etag" "\"LTE0MDA4ODA3NTY\"" "items" [#s(hash-table size 8 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#task" "id" "bWRqWnRLVy1fU1JyU0lVSA" "etag" "\"LTE0MDMxNjI0NjY\"" "title" "headline" "updated" "2022-03-21T12:04:39.000Z" "selfLink" "https://www.googleapis.com/tasks/v1/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow/tasks/bWRqWnRLVy1fU1JyU0lVSA" "position" "00000000000000000000" "status" "needsAction")) #s(hash-table size 9 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#task" "id" "YWlqV0hsRV9lYVlQdkx5MQ" "etag" "\"LTIxMDQ5NTgyODI\"" "title" "Task2 with note" "updated" "2022-03-13T09:08:03.000Z" "selfLink" "https://www.googleapis.com/tasks/v1/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow/tasks/YWlqV0hsRV9lYVlQdkx5MQ" "position" "00000000000000000002" "notes" "This is note string.
-;; Hello World!" "status" "needsAction")) #s(hash-table size 9 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#task" "id" "dlAzdXRlWDh2Z0dsck4xcQ" "etag" "\"MjA3MjIxMDY4Nw\"" "title" "Task 7 as sub-task" "updated" "2022-03-12T00:24:45.000Z" "selfLink" "https://www.googleapis.com/tasks/v1/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow/tasks/dlAzdXRlWDh2Z0dsck4xcQ" "parent" "aEQ1TjhNOGRiS3p6VmR4dw" "position" "00000000000000000000" "status" "needsAction")) #s(hash-table size 8 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#task" "id" "aEQ1TjhNOGRiS3p6VmR4dw" "etag" "\"MjA3MjE3NDc0OA\"" "title" "Task6 as parent" "updated" "2022-03-12T00:24:09.000Z" "selfLink" "https://www.googleapis.com/tasks/v1/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow/tasks/aEQ1TjhNOGRiS3p6VmR4dw" "position" "00000000000000000006" "status" "needsAction")) #s(hash-table size 9 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#task" "id" "Y1hxLXB0ZHJZb0x0Z3I0Mw" "etag" "\"MjA3MjE1ODc0MQ\"" "title" "Task5 with date time" "updated" "2022-03-12T00:23:53.000Z" "selfLink" "https://www.googleapis.com/tasks/v1/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow/tasks/Y1hxLXB0ZHJZb0x0Z3I0Mw" "position" "00000000000000000005" "status" "needsAction" "due" "2022-03-15T00:00:00.000Z")) #s(hash-table size 9 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#task" "id" "aUhGRlpRMXhqbmZrN1JsQQ" "etag" "\"MjA3MjE0NDc4NQ\"" "title" "Task4 with date (repeat)" "updated" "2022-03-12T00:23:38.000Z" "selfLink" "https://www.googleapis.com/tasks/v1/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow/tasks/aUhGRlpRMXhqbmZrN1JsQQ" "position" "00000000000000000004" "status" "needsAction" "due" "2022-03-15T00:00:00.000Z")) #s(hash-table size 9 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#task" "id" "TDlONFk0TThJT1VGb0h6RQ" "etag" "\"MjA3MjA4NTAzMA\"" "title" "Tasks3 with date" "updated" "2022-03-12T00:22:39.000Z" "selfLink" "https://www.googleapis.com/tasks/v1/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow/tasks/TDlONFk0TThJT1VGb0h6RQ" "position" "00000000000000000003" "status" "needsAction" "due" "2022-03-31T00:00:00.000Z")) #s(hash-table size 8 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#task" "id" "cF9ORW8yYWgyNTVES1dIbg" "etag" "\"MjA3MjA0NDc2MQ\"" "title" "Task1" "updated" "2022-03-12T00:21:59.000Z" "selfLink" "https://www.googleapis.com/tasks/v1/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow/tasks/cF9ORW8yYWgyNTVES1dIbg" "position" "00000000000000000001" "status" "needsAction"))]))
-
 (defun org-sync-gtasks--api-tasks-insert (tasklist-id task)
-  "Creates a new task on the specified task list.
-
-See URL https://developers.google.com/tasks/reference/rest/v1/tasks/insert
-
-Usage:
-  (org-sync-gtasks--api-tasks-insert \\='(:title \"My Task\"))
-  (org-sync-gtasks--api-tasks-insert \\='((title . \"My Task\")))
-"
-  (org-sync-gtasks--api
-   (format "https://tasks.googleapis.com/tasks/v1/lists/%s/tasks" tasklist-id)
-   "POST"
-   task))
-;; Test case:
-
-;; (org-sync-gtasks--api-tasks-insert "MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow" '(:title "My Task"))
-;; => #s(hash-table size 8 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#task" "id" "dW1RS0Q5ZENSd2ZnbUQ1Uw" "etag" "\"LTE0MDQ4NjU5MDg\"" "title" "My Task" "updated" "2022-03-21T11:36:16.000Z" "selfLink" "https://www.googleapis.com/tasks/v1/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow/tasks/dW1RS0Q5ZENSd2ZnbUQ1Uw" "position" "00000000000000000000" "status" "needsAction"))
-
-;; (org-sync-gtasks--api-tasks-insert "HOGE" '(:title "My Task"))
-;; => error
+  "Create TASK in the task list of TASKLIST-ID and return it."
+  (org-sync-gtasks--api (format "lists/%s/tasks" tasklist-id) "POST" task))
 
 (defun org-sync-gtasks--api-tasks-get (tasklist-id task-id)
-  "Returns the specified task.
-
-See URL https://developers.google.com/tasks/reference/rest/v1/tasks/get
-
-Usage:
-  (org-sync-gtasks--api-tasks-get tasklist-id task-id)
-"
-  (org-sync-gtasks--api
-   (format "https://tasks.googleapis.com/tasks/v1/lists/%s/tasks/%s" tasklist-id task-id)
-   "GET"))
-
-;; Test Case:
-;; (org-sync-gtasks--api-tasks-get "MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow" "dW1RS0Q5ZENSd2ZnbUQ1Uw")
-;; => #s(hash-table size 9 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#task" "id" "dW1RS0Q5ZENSd2ZnbUQ1Uw" "etag" "\"LTE0MDM0NzQyNjY\"" "title" "My Task" "updated" "2022-03-21T11:59:27.000Z" "selfLink" "https://www.googleapis.com/tasks/v1/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow/tasks/dW1RS0Q5ZENSd2ZnbUQ1Uw" "position" "00000000000000000000" "status" "needsAction" "deleted" t))
+  "Return the task of TASK-ID in the task list of TASKLIST-ID."
+  (org-sync-gtasks--api (format "lists/%s/tasks/%s" tasklist-id task-id) "GET"))
 
 (defun org-sync-gtasks--api-tasks-patch (tasklist-id task-id task)
-  "Updates the specified task. This method supports patch semantics.
-
-See URL https://developers.google.com/tasks/reference/rest/v1/tasks/patch
-Usage:
-  (org-sync-gtasks--api-tasks-patch TASKLIST-ID TASK-ID \\='(:title \"My Task\"))
-"
-  (org-sync-gtasks--api
-   (format "https://tasks.googleapis.com/tasks/v1/lists/%s/tasks/%s" tasklist-id task-id)
-   "PATCH"
-   task))
-;; Test case:
-
-;; (org-sync-gtasks--api-tasks-patch "MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow"
-;;                                   "bmFJZ2pFbGhQUXU0OU1xYQ"
-;;                                   '(:title "Important Task"))
-
-;; => #s(hash-table size 8 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#task" "id" "bmFJZ2pFbGhQUXU0OU1xYQ" "etag" "\"LTEzOTM3MjY2NzA\"" "title" "My Task あいうお" "updated" "2022-03-21T14:41:54.000Z" "selfLink" "https://www.googleapis.com/tasks/v1/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow/tasks/bmFJZ2pFbGhQUXU0OU1xYQ" "position" "00000000000000000000" "status" "needsAction"))
-
-;;
-;; => #s(hash-table size 8 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#task" "id" "dW1RS0Q5ZENSd2ZnbUQ1Uw" "etag" "\"LTE0MDQ4NjU5MDg\"" "title" "My Task" "updated" "2022-03-21T11:36:16.000Z" "selfLink" "https://www.googleapis.com/tasks/v1/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow/tasks/dW1RS0Q5ZENSd2ZnbUQ1Uw" "position" "00000000000000000000" "status" "needsAction"))
-
-;; (org-sync-gtasks--api-tasks-insert "HOGE" '(:title "My Task"))
-;; => error
+  "Update the task of TASK-ID in the task list of TASKLIST-ID with TASK.
+Return the updated task.  Fields which are not in TASK are not changed."
+  (org-sync-gtasks--api (format "lists/%s/tasks/%s" tasklist-id task-id)
+                        "PATCH" task))
 
 (defun org-sync-gtasks--api-tasks-delete (tasklist-id task-id)
-  "Deletes the specified task from the task list.
-
-See URL https://developers.google.com/tasks/reference/rest/v1/tasks/delete
-
-Usage:
-  (org-sync-gtasks--api-tasks-delete TASKLIST-ID TASK-ID)
-"
-  (org-sync-gtasks--api
-   (format "https://tasks.googleapis.com/tasks/v1/lists/%s/tasks/%s" tasklist-id task-id)
-   "DELETE"))
-
-;; Test case:
-
-;; (org-sync-gtasks--api-tasks-insert "MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow" '(:title "My Task"))
-;; => #s(hash-table size 8 test equal rehash-size 1.5 rehash-threshold 0.8125 data ("kind" "tasks#task" "id" "NFRhbHMtNXhrM3N3ek9HeA" "etag" "\"MjQ3Mjc5MTU3\"" "title" "My Task" "updated" "2022-04-09T14:32:01.000Z" "selfLink" "https://www.googleapis.com/tasks/v1/lists/MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow/tasks/NFRhbHMtNXhrM3N3ek9HeA" "position" "00000000000000000000" "status" "needsAction"))
-
-;; (org-sync-gtasks--api-tasks-delete "MDc1MzA1NTQ1OTYxODU5MTEwMTg6MDow" "NFRhbHMtNXhrM3N3ek9HeA")
-;; => nil
+  "Delete the task of TASK-ID from the task list of TASKLIST-ID."
+  (org-sync-gtasks--api (format "lists/%s/tasks/%s" tasklist-id task-id)
+                        "DELETE"))
 
 (provide 'org-sync-gtasks-api)
 ;;; org-sync-gtasks-api.el ends here
