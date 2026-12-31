@@ -234,7 +234,10 @@ RESET is non-nil (interactively, with a prefix argument)."
     (setq org-sync-gtasks--credential new)
     (org-sync-gtasks--set-access-token response)
     (org-sync-gtasks--save-credential new)
-    (message "GTasks: Authorized")))
+    ;; Clear the message shown while waiting.
+    (message nil)
+    ;; (message "GTasks: Authorized")
+    nil))
 
 (defun org-sync-gtasks--access-token ()
   "Return a valid access token.  Refresh it or ask for authorization if needed."

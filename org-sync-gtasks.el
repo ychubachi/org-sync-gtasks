@@ -1,10 +1,18 @@
 ;;; org-sync-gtasks.el --- Synchronize Org TODO lists and Google Tasks -*- lexical-binding: t -*-
+
 ;; Author: Yoshihide Chubachi
 ;; URL: https://github.com/ychubachi/org-sync-gtasks
-;; Version: 0.9.1
+;; Version: 0.10.0
 ;; Package-Requires: ((emacs "28.2") (org "9.5.2") (ht "2.4"))
+
 ;;; Commentary:
-;; This program is free software
+;; Synchronize Org TODO headlines with Google Tasks.  Run
+;; `org-sync-gtasks-authorize' first, and then use these commands:
+;;
+;; - `org-sync-gtasks-at-point'
+;; - `org-sync-gtasks-agenda'
+;; - `org-sync-gtasks-unsync-at-point'
+
 ;;; Code:
 (require 'org)
 (require 'ht)
@@ -12,17 +20,15 @@
 (require 'org-sync-gtasks-api)
 
 (defun org-sync-gtasks--default-tasklist-id ()
-  "This gets the defult tasklist ID."
+  "Return the ID of the default task list."
   (ht-get
    (aref (ht-get (org-sync-gtasks--api-tasklists-list) "items") 0)
    "id"))
 
 (defun org-sync-gtasks--get-or-default-tasklist-id ()
-  "Get tasklist id. If it doesn't have GTASKLIST-ID, get it from GTasks."
-  (let ((gtasklist-id (org-entry-get nil "GTASKS-TASKLIST-ID")))
-    (if (not gtasklist-id)
-        (setq gtasklist-id (org-sync-gtasks--default-tasklist-id)))
-    gtasklist-id))
+  "Return the task list ID of the headline, or that of the default task list."
+  (or (org-entry-get nil "GTASKS-TASKLIST-ID")
+      (org-sync-gtasks--default-tasklist-id)))
 
 (defun org-sync-gtasks--get-notes ()
   "Return the notes of the headline, or nil if it has no notes."
@@ -55,54 +61,51 @@ Remove the deadline if DATE is nil."
       (when (org-entry-get nil "DEADLINE")
         (org-add-planning-info nil nil 'deadline)))
      ((and (org-at-planning-p)
-             (re-search-forward
-              "\\<DEADLINE: *<\\([0-9]+-[0-9]+-[0-9]+\\(?: +[^]+0-9>\r\n -]+\\)?\\)"
-              (line-end-position) t))
+           (re-search-forward
+            "\\<DEADLINE: *<\\([0-9]+-[0-9]+-[0-9]+\\(?: +[^]+0-9>\r\n -]+\\)?\\)"
+            (line-end-position) t))
       (let ((new (save-match-data
                    (format-time-string "%Y-%m-%d %a" (org-time-string-to-time date)))))
         (replace-match new t t nil 1)))
      (t (org-entry-put nil "DEADLINE" date)))))
 
 (defun org-sync-gtasks--update-todo-headline (tasklist-id gtask)
-  "Update headline and its properties."
-  (if gtask
-      (progn
-        ;; Update the headline and its properies.
-        (org-edit-headline (ht-get gtask "title"))
-        (org-entry-put nil "GTASKS-TASKLIST-ID" tasklist-id)
-        (org-entry-put nil "GTASKS-ID" (ht-get gtask "id"))
-        (org-entry-put nil "GTASKS-ETAG" (ht-get gtask "etag"))
-        (if (ht-get gtask "parent")
-            (org-entry-put nil "GTASKS-PARENT" (ht-get gtask "parent")))
-        (org-sync-gtasks--put-notes (ht-get gtask "notes"))
-        ;; Set the deadline first because `org-todo' may move it to the next one.
-        (org-sync-gtasks--put-deadline
-         (alist-get 'due (org-sync-gtasks--gtask-state gtask)))
-        (let ((status (ht-get gtask "status")))
-          (when status
-            (org-entry-put nil "GTASKS-STATUS" status)
-            (cond
-             ((and (equal status "needsAction") (not (org-entry-is-todo-p)))
-              (org-todo (car org-not-done-keywords)))
-             ((and (equal status "completed") (not (org-entry-is-done-p)))
-              (org-todo (car org-done-keywords)))
-             (t nil))))
-        (if (ht-get gtask "completed")
-            (org-entry-put nil "GTASKS-COMPLETED" (ht-get gtask "completed"))
-          (org-entry-delete nil "GTASKS-COMPLETED"))
-        (if (ht-get gtask "deleted")
-            (org-entry-put nil "GTASKS-DELETED" "true"))
-        (if (ht-get gtask "hidden")
-            (org-entry-put nil "GTASKS-HIDDEN" "true")) ; Read only parameter
-        ;; Remember the contents to detect changes of the headline.
-        (org-entry-put nil "GTASKS-SYNCED"
-                       (org-sync-gtasks--state-hash
-                        (org-sync-gtasks--synced-state gtask)))
-        ;; TODO: links - Google Tasks dose not support it now??
-        (org-back-to-heading)
-        (let ((tags (org-get-tags nil t)))
-          (unless (member "GTasks" tags)
-            (org-set-tags (append tags '("GTasks"))))))))
+  "Update the headline with GTASK in the task list of TASKLIST-ID.
+Do nothing if GTASK is nil."
+  (when gtask
+    (org-edit-headline (ht-get gtask "title"))
+    (org-entry-put nil "GTASKS-TASKLIST-ID" tasklist-id)
+    (org-entry-put nil "GTASKS-ID" (ht-get gtask "id"))
+    (org-entry-put nil "GTASKS-ETAG" (ht-get gtask "etag"))
+    (when (ht-get gtask "parent")
+      (org-entry-put nil "GTASKS-PARENT" (ht-get gtask "parent")))
+    (org-sync-gtasks--put-notes (ht-get gtask "notes"))
+    ;; Set the deadline first because `org-todo' may move it to the next one.
+    (org-sync-gtasks--put-deadline
+     (alist-get 'due (org-sync-gtasks--gtask-state gtask)))
+    (let ((status (ht-get gtask "status")))
+      (when status
+        (org-entry-put nil "GTASKS-STATUS" status)
+        (cond
+         ((and (equal status "needsAction") (not (org-entry-is-todo-p)))
+          (org-todo (car org-not-done-keywords)))
+         ((and (equal status "completed") (not (org-entry-is-done-p)))
+          (org-todo (car org-done-keywords))))))
+    (if (ht-get gtask "completed")
+        (org-entry-put nil "GTASKS-COMPLETED" (ht-get gtask "completed"))
+      (org-entry-delete nil "GTASKS-COMPLETED"))
+    (when (ht-get gtask "deleted")
+      (org-entry-put nil "GTASKS-DELETED" "true"))
+    (when (ht-get gtask "hidden")
+      (org-entry-put nil "GTASKS-HIDDEN" "true"))
+    ;; Remember the contents to detect changes of the headline.
+    (org-entry-put nil "GTASKS-SYNCED"
+                   (org-sync-gtasks--state-hash
+                    (org-sync-gtasks--synced-state gtask)))
+    (org-back-to-heading)
+    (let ((tags (org-get-tags nil t)))
+      (unless (member "GTasks" tags)
+        (org-set-tags (append tags '("GTasks")))))))
 
 (defun org-sync-gtasks--remove-properties ()
   "Remove the properties and the tag of Google Tasks from the headline."
@@ -114,21 +117,16 @@ Remove the deadline if DATE is nil."
   (org-set-tags (remove "GTasks" (org-get-tags nil t))))
 
 (defun org-sync-gtasks--insert-todo-headline (tasklist-id gtask)
-  "Make a new todo headline from GTasks' task."
+  "Insert a new TODO headline of GTASK in the task list of TASKLIST-ID."
   (org-insert-todo-heading-respect-content)
   (org-edit-headline (ht-get gtask "title"))
   (org-sync-gtasks--update-todo-headline tasklist-id gtask))
 
 (defun org-sync-gtasks--make-tasklist-cache (tasklist-id)
-  "Create a hash table for looking up tasklist or task items by the id."
-  (let* ((table (ht-create))
-         (tasks (org-sync-gtasks--api-tasks-list tasklist-id))
-         (task-items (ht-get tasks "items")))
-    (dotimes (i (length task-items))
-      (let* ((task (aref task-items i))
-             (task-id (ht-get task "id")))
-	;; Set the task to the table.
-        (ht-set! table task-id task)))
+  "Return a hash table of task IDs and tasks in the task list of TASKLIST-ID."
+  (let ((table (ht-create)))
+    (seq-doseq (task (ht-get (org-sync-gtasks--api-tasks-list tasklist-id) "items"))
+      (ht-set! table (ht-get task "id") task))
     table))
 
 (defun org-sync-gtasks--get-gtask-from-cache-or-api (tasklist-id task-id cache)
@@ -141,7 +139,7 @@ A task which is not found is treated as a deleted task."
       (org-sync-gtasks-not-found (ht ("deleted" t))))))
 
 (defun org-sync-gtasks--make-task-from-headline ()
-  "Make gtask as a hash table from the headline properties."
+  "Return a task, a hash table, made from the headline."
   (let ((task     (ht-create))
         (title    (org-entry-get nil "ITEM"))
         (deadline (org-entry-get nil "DEADLINE"))
@@ -282,16 +280,14 @@ It is called with `conflict' or `deleted', and the task.  It returns `push',
 ;;; Entry points
 ;;;###autoload
 (defun org-sync-gtasks-at-point (&optional tasklist-id cache)
-  "Synchronize GTasks and an Org todo headline at point.
+  "Synchronize the Org headline at point with Google Tasks.
 
-This command Synchronizes the todo headlines at your cursor.
-Make the headline as TODO if not, and create a new GTasks task item.
+If the headline is not synchronized yet, add a new task to Google Tasks,
+and make the headline a TODO item if it is not.
 
-Push or Pull the task to GTask
-  Compare etags. If etags are defferent, get the task from GTasks
-  Otherwise, patch the task to GTasks
-
-GTASKS-SYNCED is the hash of the headline contents at the last synchronization.
+Otherwise, compare the etags to detect changes in Google Tasks, and compare
+the GTASKS-SYNCED property, the hash of the contents at the last
+synchronization, to detect changes of the headline.
 
 etags    | headline
 ----------------------
@@ -299,14 +295,19 @@ same     | not changed -> Nothing to do.
 same     | changed     -> Patch remote.
 not same | not changed -> Get it from remote.
 not same | changed     -> Ask which to keep.
-"
+
+If the task was deleted in Google Tasks, ask what to do.
+
+TASKLIST-ID is the task list of headlines which do not have one, and CACHE
+is a hash table of tasks already retrieved.  `org-sync-gtasks-agenda' uses
+them."
   (interactive)
   ;; Check major-mode
   (if (not (derived-mode-p 'org-mode))
-      (error "Please use this command in org-mode"))
+      (user-error "Please use this command in org-mode"))
   ;; Check the headline has ITEM
   (if (not (org-entry-get nil "ITEM"))
-      (error "Please use this command at a non-empty Org header"))
+      (user-error "Please use this command at a non-empty Org headline"))
   ;; Confirm before adding a new task from a file `org-sync-gtasks-agenda' does
   ;; not search.  There is no such problem if no agenda files are set.
   (if (and (not (org-entry-get nil "GTASKS-ID"))
@@ -331,11 +332,11 @@ org-sync-gtasks-agenda will insert this task again.  Continue? ")))
             (not (and task-id (ht-get cache task-id)))
             (org-entry-is-done-p)
             (equal (org-entry-get nil "GTASKS-STATUS") "completed"))
-       (message "GTasks: Completed %s" (ht-get task "title"))
+       ;; (message "GTasks: Completed %s" (ht-get task "title"))
        nil)
-      ;; If the task doesn't have gtask-id, Insert a new task to GTasks.
+      ;; Add a new task if the headline is not synchronized yet.
       ((not task-id)
-       (message "GTasks: Insert %s" (ht-get task "title"))
+       ;; (message "GTasks: Insert %s" (ht-get task "title"))
        (org-sync-gtasks--api-tasks-insert tasklist-id task))
       (t
        ;; If the task has its task-id, update the headline or GTasks if needed.
@@ -347,20 +348,20 @@ org-sync-gtasks-agenda will insert this task again.  Continue? ")))
                     action))
            ;; Update the headline.
            ('pull
-            (message "GTasks: Get %s" (ht-get gtask "title"))
+            ;; (message "GTasks: Get %s" (ht-get gtask "title"))
             gtask)
            ;; Patch the task in Google Tasks.
            ('push
-            (message "GTasks: Patch %s" (ht-get task "title"))
+            ;; (message "GTasks: Patch %s" (ht-get task "title"))
             (ht-set! task "etag" (ht-get gtask "etag"))
             (org-sync-gtasks--api-tasks-patch tasklist-id task-id task))
            ;; The task was deleted in Google Tasks.
            ('unlink
-            (message "GTasks: Unlink %s" (ht-get task "title"))
+            ;; (message "GTasks: Unlink %s" (ht-get task "title"))
             (org-sync-gtasks--remove-properties)
             nil)
            ('insert
-            (message "GTasks: Insert %s" (ht-get task "title"))
+            ;; (message "GTasks: Insert %s" (ht-get task "title"))
             (let ((new (org-sync-gtasks--make-task-from-headline)))
               (dolist (key '("id" "etag"))
                 (ht-remove! new key))
@@ -371,21 +372,22 @@ org-sync-gtasks-agenda will insert this task again.  Continue? ")))
               new))
            ;; Otherwise, do nothing.
            (_
-            (message "GTasks: Keep %s" (ht-get task "title"))
+            ;; (message "GTasks: Keep %s" (ht-get task "title"))
             nil))))))))
 
 ;;;###autoload
 (defun org-sync-gtasks-agenda ()
-  "Synchronize GTasks and Org todo headlines.
+  "Synchronize the headlines in the Org agenda files with Google Tasks.
 
-Synchronize every todo headlines with GTASKS-ID property.
-Also, pull other GTasks tasks as new headines.
+Synchronize every TODO headline which has the GTASKS-ID property.  Then insert
+the other incomplete tasks in the default task list at point as new headlines.
 
-Deleted GTasks tasks are also needed to update to change stautus."
+Headlines that need your decision and headlines with errors are left unchanged,
+and they are shown at the end."
   (interactive)
   ;; Check major-mode
   (if (not (derived-mode-p 'org-mode))
-      (error "Please use this command in org-mode"))
+      (user-error "Please use this command in org-mode"))
   ;; Headlines inserted into other files would not be found next time, and they
   ;; would be inserted again and again.
   (if (not (org-sync-gtasks--in-agenda-file-p))
@@ -419,34 +421,35 @@ Deleted GTasks tasks are also needed to update to change stautus."
     ;; Insert org headlines from rest of the cache.
     (dolist (gtasks-id (ht-keys cache))
       (when (not (equal (ht-get (ht-get cache gtasks-id) "status") "completed"))
-        (message "GTasks: New %s" (ht-get (ht-get cache gtasks-id) "title"))
+        ;; (message "GTasks: New %s" (ht-get (ht-get cache gtasks-id) "title"))
         (org-sync-gtasks--insert-todo-headline
          tasklist-id
          (ht-get cache gtasks-id))))
-    (if problems
-        (message "GTasks: Done, except for these headlines.  \
+    ;; (message "GTasks: Done")
+    (when problems
+      (message "GTasks: Done, except for these headlines.  \
 Use org-sync-gtasks-at-point on them:\n%s"
-                 (string-join (nreverse problems) "\n"))
-      (message "GTasks: Done"))))
+               (string-join (nreverse problems) "\n")))))
 
 ;;;###autoload
 (defun org-sync-gtasks-unsync-at-point ()
-  "Un-syncronize the headline from the GTasks task."
+  "Delete the task of the headline at point from Google Tasks.
+Keep the headline, and remove the properties and the tag of Google Tasks."
   (interactive)
   ;; Check major-mode
   (if (not (derived-mode-p 'org-mode))
-      (error "Please use this command in org-mode"))
+      (user-error "Please use this command in org-mode"))
   ;; Check the headline is a GTasks task
   (if (not (and (org-entry-get nil "GTASKS-TASKLIST-ID")
                 (org-entry-get nil "GTASKS-ID")))
-      (error "This is not GTasks task"))
+      (user-error "This headline is not synchronized with Google Tasks"))
   ;; Delete the GTasks task
   (condition-case nil
       (org-sync-gtasks--api-tasks-delete
        (org-entry-get nil "GTASKS-TASKLIST-ID")
        (org-entry-get nil "GTASKS-ID"))
-    (org-sync-gtasks-not-found
-     (message "GTasks: The task was already deleted")))
+    ;; The task was already deleted.
+    (org-sync-gtasks-not-found nil))
   (org-sync-gtasks--remove-properties))
 
 (provide 'org-sync-gtasks)
