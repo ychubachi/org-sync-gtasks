@@ -738,8 +738,8 @@ Ref: https://github.com/bzg/org-mode/blob/6d73cd34a07796c33f9435bfc8c9a19e67656c
   "Call FUNCTION with a fake HTTP RESPONSE.
 Return a list of its result, request method, headers and data."
   (let (method headers data)
-    (cl-letf (((symbol-function 'org-sync-gtasks--token)
-               (lambda () (make-oauth2-token :access-token "ACCESS")))
+    (cl-letf (((symbol-function 'org-sync-gtasks--access-token)
+               (lambda () "ACCESS"))
               ((symbol-function 'url-retrieve-synchronously)
                (lambda (&rest _)
                  (setq method url-request-method
@@ -780,18 +780,13 @@ Return a list of its result, request method, headers and data."
     "HTTP/1.1 404 Not Found\nServer: test\n\n{}"
     (lambda () (org-sync-gtasks--api-tasks-get "LIST" "TASK")))))
 
-(ert-deftest org-sync-gtasks--token-test ()
-  "The redirect URI is passed, and a failed refresh is an error."
-  (let (redirect-uri refreshed)
-    (cl-letf (((symbol-function 'json-read-file)
-               (lambda (_) '((installed (client_id . "ID") (client_secret . "SECRET")))))
-              ((symbol-function 'oauth2-auth-and-store)
-               (lambda (&rest args) (setq redirect-uri (nth 5 args)) 'token))
-              ((symbol-function 'oauth2-refresh-access)
-               (lambda (&rest _) refreshed)))
-      (should-error (org-sync-gtasks--token))
-      (setq refreshed 'token)
-      (should (eq (org-sync-gtasks--token) 'token))
-      (should (equal redirect-uri "http://localhost")))))
+(ert-deftest org-sync-gtasks--api-test/http-error-message ()
+  "The reason of the error is shown."
+  (should (string-match-p
+           "403 (Forbidden)\nAPI is disabled"
+           (cadr (should-error
+                  (org-sync-gtasks--test-api-call
+                   "HTTP/1.1 403 Forbidden\nServer: test\n\n{\"error\": {\"message\": \"API is disabled\"}}"
+                   (lambda () (org-sync-gtasks--api-tasklists-list))))))))
 
 ;;; org-sync-gtasks-test.el ends here
