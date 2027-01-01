@@ -1,0 +1,155 @@
+[[https://coveralls.io/github/ychubachi/org-sync-gtasks][https://coveralls.io/repos/github/ychubachi/org-sync-gtasks/badge.svg?branch=main]]
+
+[[file:README.org][English]] | 日本語
+
+* Org Sync GTasks
+Org の TODO リストを Google Tasks（Google ToDo リスト）と同期する Emacs パッケージです。
+
+* 使い方
+はじめて使うときは、先に「設定」を済ませてください。
+
+次のコマンドがあります。
+
+1. =org-sync-gtasks-at-point= ：カーソル位置の見出しを同期する
+2. =org-sync-gtasks-agenda= ：agenda ファイル全体を同期する
+3. =org-sync-gtasks-unlink-at-point= ：同期をやめる（Google のタスクは残す）
+4. =org-sync-gtasks-delete-at-point= ：Google のタスクを削除する（見出しは残す）
+5. =org-sync-gtasks-switch-account= ：Google アカウントを切り替える
+
+=M-x org-sync-gtasks= を実行すると、これらを選べるメニューが開きます。キーを1つ割り当てておけば、すべてのコマンドを使えます。
+
+#+begin_src emacs-lisp
+  (global-set-key (kbd "C-c g") #'org-sync-gtasks)
+#+end_src
+
+** 見出しを同期する
+Org の TODO 見出しにカーソルを置いて、 =M-x org-sync-gtasks-at-point= を実行します。Google Tasks の既定のリストに新しいタスクが追加され、その情報が見出しのプロパティに記録されます。特に重要なのは GTASKS-ID で、見出しが同期済みかどうかをこのプロパティで判断します。
+
+同期済みの見出しでもう一度実行すると、次のように動作します。
+
+- Google Tasks 側だけを編集した場合：変更を Org の見出しに取り込みます。
+- Org 側だけを編集した場合：Google Tasks のタスクを更新します。
+- 両方を編集した場合：違いを表示し、どちらを残すかを尋ねます。
+- Google Tasks 側でタスクを削除した場合：見出しの同期を解除するか、Google Tasks にもう一度追加するかを尋ねます。
+
+タスクのメモは GTASKS-NOTES プロパティに保存されます。改行は =\n= と書かれます。Google Tasks の期限には日付しかないため、期限の時刻は Org ファイルにだけ残ります。
+
+Google Tasks のタスクにメールが添付されていると、そのリンクが GTASKS-LINK プロパティに保存されます。見出しで =C-c C-o= を押すと、ブラウザで開けます。添付されたメールを Org から変更することはできません。
+
+Org agenda ファイルを使っている場合、それ以外のファイルから新しいタスクを追加しようとすると、確認を求められます。 =org-sync-gtasks-agenda= がその見出しを見つけられず、同じタスクをもう一度挿入してしまうためです。
+
+** agenda ファイル全体を同期する
+=M-x org-sync-gtasks-agenda= は、Org agenda ファイルにある、GTASKS-ID プロパティを持つすべての TODO 見出しを同期します。さらに、Google Tasks にあって agenda ファイルにない未完了のタスクを、カーソル位置に新しい見出しとして挿入します。
+
+このコマンドは、Org agenda ファイルのどれかを開いて実行してください。それ以外のファイルではエラーになります。挿入した見出しが次回見つからず、何度も挿入されてしまうためです。
+
+次の見出しは変更せず、最後に一覧で表示します。それぞれの見出しで =org-sync-gtasks-at-point= を実行してください。
+
+- 両方で編集された見出し
+- Google Tasks でタスクが削除された見出し
+- エラーが起きた見出し
+
+** 同期をやめる
+=M-x org-sync-gtasks-unlink-at-point= は、見出しの同期をやめます。GTASKS-ID や GTASKS-NOTES など、Google Tasks のプロパティを見出しからすべて消し、Google Tasks のタスクは残します。タスクが未完了の場合は、次に =org-sync-gtasks-agenda= を実行したときに、新しい見出しとしてもう一度挿入されます。
+
+=M-x org-sync-gtasks-delete-at-point= は、確認のうえで、Google Tasks からタスクを削除します。メモと添付メールも一緒に削除されます。見出しは残り、上と同じプロパティが消えます。バージョン 0.13.0 より前は =org-sync-gtasks-unsync-at-point= という名前でした。古い名前も引き続き使えます。
+
+** 複数のアカウントを使う
+別の Google アカウントを使うには、 =M-x org-sync-gtasks-switch-account= を実行し、 =work= など好きな名前を入力します。新しい名前の場合はブラウザが開くので、使う Google アカウントを選んでください。最初のアカウントの名前は =default= です。
+
+- 新しいタスクは、現在のアカウントに追加されます。
+- =default= 以外のアカウントの見出しには、GTASKS-ACCOUNT プロパティが付きます。 =org-sync-gtasks-at-point= と =org-sync-gtasks-delete-at-point= は常にその見出しのアカウントを使うので、切り替える必要はありません。
+- =org-sync-gtasks-agenda= は、現在のアカウントだけを同期します。ほかのアカウントの見出しは変更しません。
+
+Emacs を再起動すると、現在のアカウントは元に戻ります。別のアカウントで始めるには、 =org-sync-gtasks-account= を設定します。
+
+#+begin_src emacs-lisp
+  (setq org-sync-gtasks-account "work")
+#+end_src
+
+アカウントはすべて、「設定」で作る OAuth クライアントを共有します。同意画面が「テスト」の状態なら、使うアカウントをすべてテストユーザーに追加してください。新しいアカウントで別のクライアントを使うには、 =C-u M-x org-sync-gtasks-switch-account= を実行します。
+
+** モードラインにアカウントを表示する
+=org-sync-gtasks-mode-line-mode= を有効にすると、Org バッファのモードラインに =GTasks[work]= のように現在のアカウントが表示されます。
+
+#+begin_src emacs-lisp
+  (org-sync-gtasks-mode-line-mode 1)
+#+end_src
+
+マウスポインタを重ねると、アカウントのメールアドレスが表示されます。メールアドレスは =org-sync-gtasks-switch-account= でも確認できます。
+
+=GTasks[work: me@example.com]= のようにメールアドレスを常に表示するには、 =org-sync-gtasks-mode-line-show-email= を設定します。
+
+#+begin_src emacs-lisp
+  (setq org-sync-gtasks-mode-line-show-email t)
+#+end_src
+
+Emacs を再起動した後は、認証情報が復号されるまでメールアドレスは表示されません。
+
+バージョン 0.11.1 以前に認証したアカウントは、メールアドレスが分かりません。表示するには、そのアカウントに切り替えて =M-x org-sync-gtasks-authorize= を1回実行してください。
+
+* 設定
+Google Cloud コンソールで OAuth クライアントを作成します。
+
+1. プロジェクトを作成し、Google Tasks API を有効にします。
+2. OAuth 同意画面を設定します。アプリが「テスト」の状態なら、自分のアカウントをテストユーザーに追加します。
+3. アプリケーションの種類に「デスクトップ アプリ」を選んで OAuth クライアント ID を作成し、クライアント ID とクライアント シークレットを控えます。
+
+次に =M-x org-sync-gtasks-authorize= を実行し、クライアント ID とクライアント シークレットを入力します。ブラウザで Google の認証画面が開くので、アクセスを許可してください。結果は Emacs が自動で受け取ります。Emacs が接続を待ち受けるのは =127.0.0.1= だけで、認証を待っている間に限られます。
+
+ブラウザが開かない場合は、キルリングにコピーされた URL を、同じコンピュータのブラウザに貼り付けてください。クライアント ID とクライアント シークレットを入力し直すには、 =C-u M-x org-sync-gtasks-authorize= を実行します。
+
+クライアント ID、クライアント シークレット、リフレッシュトークン、メールアドレスは、GnuPG で暗号化され、Emacs の設定ディレクトリの =org-sync-gtasks.plstore= に保存されます。保存場所は =org-sync-gtasks-credential-file= で変更できます。復号は、Emacs を起動するごとに1回だけ行われます。アカウントの名前は暗号化されません。
+
+GnuPG のパスフレーズを Emacs のミニバッファで入力するには、 =epg-pinentry-mode= を =loopback= に設定します。
+
+#+begin_src emacs-lisp
+  (setq epg-pinentry-mode 'loopback)
+#+end_src
+
+* インストール
+Emacs 28.2 以降が必要です。
+
+[[https://github.com/raxod502/straight.el][straight.el]] を使う場合：
+
+#+begin_src emacs-lisp
+  (straight-use-package '(org-sync-gtasks :type git :host github
+                                          :repo "ychubachi/org-sync-gtasks"))
+#+end_src
+
+[[https://github.com/conao3/leaf.el][leaf.el]] と straight.el を使う場合：
+
+#+begin_src emacs-lisp
+  (leaf org-sync-gtasks
+    :straight (org-sync-gtasks :type git :host github
+                          :repo "ychubachi/org-sync-gtasks"))
+#+end_src
+
+* 制限
+- 同期できるのは、各アカウントの既定のリストだけです。
+
+* 開発
+依存パッケージの管理には [[https://github.com/cask/cask][Cask]] を使っています。Cask をインストールしてから、次を実行してください。
+
+#+begin_src sh
+  make test
+#+end_src
+
+依存パッケージを =.cask/= にインストールし、パッケージをバイトコンパイルして、テストを実行します。普段の Emacs の設定には影響しません。バイトコンパイルの警告はエラーとして扱われます。
+
+ほかに次のコマンドがあります。
+
+- =make compile= :: 警告なしでコンパイルできるかどうかだけを確かめます。
+- =cask exec ert-runner -L .= :: テストだけを実行します。
+- =cask exec ert-runner -L . -p PATTERN= :: 名前が =PATTERN= に一致するテストだけを実行します。
+- =cask update= :: 依存パッケージを更新します。
+- =scripts/dev-emacs.sh= :: 依存パッケージとこのパッケージを読み込んだ Emacs を起動し、テスト用のファイルを開きます。このファイルだけが Org agenda ファイルになります。テスト用のファイルと認証情報は =.cask/= に保存されます。 =-nw= などのオプションは Emacs に渡されます。
+
+実行時に必要なパッケージは =org-sync-gtasks.el= の =Package-Requires= に、開発用のパッケージは =Cask= に追加します。 =Package-Requires= を変更しても =make= は検出しないので、 =cask install= を手動で実行してください。
+
+=org-sync-gtasks.el= やそのテストファイルを保存したときに自動でテストを実行するには、 [[https://github.com/guard/guard][Guard]] を使います。
+
+#+begin_src sh
+  bundle install
+  bundle exec guard
+#+end_src
