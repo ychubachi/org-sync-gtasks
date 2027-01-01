@@ -11,7 +11,8 @@
 ;;
 ;; - `org-sync-gtasks-at-point'
 ;; - `org-sync-gtasks-agenda'
-;; - `org-sync-gtasks-unsync-at-point'
+;; - `org-sync-gtasks-unlink-at-point'
+;; - `org-sync-gtasks-delete-at-point'
 ;; - `org-sync-gtasks-switch-account'
 ;; - `org-sync-gtasks-mode-line-mode'
 
@@ -477,20 +478,29 @@ and they are shown at the end."
 Use org-sync-gtasks-at-point on them:\n%s"
                (string-join (nreverse problems) "\n")))))
 
-;;;###autoload
-(defun org-sync-gtasks-unsync-at-point ()
-  "Delete the task of the headline at point from Google Tasks.
-Keep the headline, and remove the properties and the tag of Google Tasks."
-  (interactive)
-  ;; Check major-mode
+(defun org-sync-gtasks--check-synchronized ()
+  "Signal an error if point is not at a headline with a task in Google Tasks."
   (if (not (derived-mode-p 'org-mode))
       (user-error "Please use this command in org-mode"))
-  ;; Check the headline is a GTasks task
   (if (not (and (org-entry-get nil "GTASKS-TASKLIST-ID")
                 (org-entry-get nil "GTASKS-ID")))
-      (user-error "This headline is not synchronized with Google Tasks"))
-  ;; Delete the GTasks task
+      (user-error "This headline is not synchronized with Google Tasks")))
+
+;;;###autoload
+(defun org-sync-gtasks-delete-at-point ()
+  "Delete the task of the headline at point from Google Tasks.
+Keep the headline, and remove the properties and the tag of Google Tasks,
+including the notes.  Ask for confirmation first.
+
+Use `org-sync-gtasks-unlink-at-point' to keep the task in Google Tasks."
+  (interactive)
+  (org-sync-gtasks--check-synchronized)
   (let ((org-sync-gtasks-account (org-sync-gtasks--headline-account)))
+    (unless (y-or-n-p (format "Delete \"%s\"%s from Google Tasks [%s]? "
+                              (org-entry-get nil "ITEM")
+                              (if (org-sync-gtasks--get-notes) " and its notes" "")
+                              org-sync-gtasks-account))
+      (user-error "GTasks: Canceled"))
     (condition-case nil
         (org-sync-gtasks--api-tasks-delete
          (org-entry-get nil "GTASKS-TASKLIST-ID")
@@ -498,6 +508,24 @@ Keep the headline, and remove the properties and the tag of Google Tasks."
       ;; The task was already deleted.
       (org-sync-gtasks-not-found nil)))
   (org-sync-gtasks--remove-properties))
+
+;;;###autoload
+(define-obsolete-function-alias 'org-sync-gtasks-unsync-at-point
+  #'org-sync-gtasks-delete-at-point "0.13.0")
+
+;;;###autoload
+(defun org-sync-gtasks-unlink-at-point ()
+  "Stop synchronizing the headline at point, and keep its task in Google Tasks.
+Remove the properties and the tag of Google Tasks from the headline.  Nothing
+is sent to Google Tasks.
+
+If the task is not completed, `org-sync-gtasks-agenda' inserts it again as a new
+headline.  Use `org-sync-gtasks-delete-at-point' to delete the task."
+  (interactive)
+  (org-sync-gtasks--check-synchronized)
+  (org-sync-gtasks--remove-properties)
+  (message "Unlinked.  The task remains in Google Tasks, and \
+org-sync-gtasks-agenda inserts it again unless it is completed"))
 
 ;;; Mode line
 (defcustom org-sync-gtasks-mode-line-show-email nil
