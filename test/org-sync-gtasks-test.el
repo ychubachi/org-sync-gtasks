@@ -1281,3 +1281,13 @@ DEADLINE: <2022-04-01 Fri 10:00-11:30 +1w -3d>\n")
       (should (equal (buffer-string) "* TODO Title\n"))
       ;; The headline is not synchronized any more.
       (should-error (org-sync-gtasks-unlink-at-point) :type 'user-error))))
+
+(ert-deftest org-sync-gtasks--menu-title-test ()
+  "Show the email address only if it is known."
+  (should (commandp 'org-sync-gtasks))
+  (let ((org-sync-gtasks-account "work")
+        (org-sync-gtasks--credentials '(("work" :email "me@example.com"))))
+    (should (equal (org-sync-gtasks--menu-title)
+                   "Google Tasks [work: me@example.com]"))
+    (setq org-sync-gtasks--credentials nil)
+    (should (equal (org-sync-gtasks--menu-title) "Google Tasks [work]"))))

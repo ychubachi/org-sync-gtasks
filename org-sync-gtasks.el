@@ -9,6 +9,7 @@
 ;; Synchronize Org TODO headlines with Google Tasks.  Run
 ;; `org-sync-gtasks-authorize' first, and then use these commands:
 ;;
+;; - `org-sync-gtasks' (the menu of the commands below)
 ;; - `org-sync-gtasks-at-point'
 ;; - `org-sync-gtasks-agenda'
 ;; - `org-sync-gtasks-unlink-at-point'
@@ -20,6 +21,7 @@
 (require 'org)
 (require 'ht)
 (require 'subr-x)
+(require 'transient)
 (require 'org-sync-gtasks-api)
 
 (defun org-sync-gtasks--default-tasklist-id ()
@@ -535,22 +537,26 @@ This is used by `org-sync-gtasks-mode-line-mode'."
   :type 'boolean
   :group 'org-sync-gtasks)
 
+(defun org-sync-gtasks--account-label ()
+  "Return the name of the current account, and its email address if it is known."
+  (let ((email (org-sync-gtasks--account-email org-sync-gtasks-account)))
+    (concat org-sync-gtasks-account (when email (concat ": " email)))))
+
 (defun org-sync-gtasks--mode-line ()
   "Return the current account for the mode line, or nil if not in `org-mode'."
   (when (derived-mode-p 'org-mode)
     ;; "%" is special in the mode line.
-    (let ((email (when org-sync-gtasks-mode-line-show-email
-                   (org-sync-gtasks--account-email org-sync-gtasks-account))))
-      (propertize (format " GTasks[%s] "
-                          (string-replace
-                           "%" "%%"
-                           (concat org-sync-gtasks-account
-                                   (when email (concat ": " email)))))
-                  'help-echo
-                  (lambda (&rest _)
-                    (format "Google account: %s"
-                            (org-sync-gtasks--describe-account
-                             org-sync-gtasks-account)))))))
+    (propertize (format " GTasks[%s] "
+                        (string-replace
+                         "%" "%%"
+                         (if org-sync-gtasks-mode-line-show-email
+                             (org-sync-gtasks--account-label)
+                           org-sync-gtasks-account)))
+                'help-echo
+                (lambda (&rest _)
+                  (format "Google account: %s"
+                          (org-sync-gtasks--describe-account
+                           org-sync-gtasks-account))))))
 
 ;;;###autoload
 (define-minor-mode org-sync-gtasks-mode-line-mode
@@ -564,6 +570,25 @@ This is used by `org-sync-gtasks-mode-line-mode'."
       (setq-default mode-line-misc-info
                     (append (default-value 'mode-line-misc-info) (list item)))))
   (force-mode-line-update t))
+
+;;; Menu
+(defun org-sync-gtasks--menu-title ()
+  "Return the title of the menu."
+  (format "Google Tasks [%s]" (org-sync-gtasks--account-label)))
+
+;;;###autoload (autoload 'org-sync-gtasks "org-sync-gtasks" nil t)
+(transient-define-prefix org-sync-gtasks ()
+  "Show the menu of the commands for Google Tasks."
+  [:description org-sync-gtasks--menu-title
+   ["Synchronize"
+    ("s" "Headline at point" org-sync-gtasks-at-point)
+    ("a" "Agenda files" org-sync-gtasks-agenda)]
+   ["Stop synchronizing"
+    ("u" "Unlink (keep the task)" org-sync-gtasks-unlink-at-point)
+    ("d" "Delete the task" org-sync-gtasks-delete-at-point)]
+   ["Account"
+    ("w" "Switch account" org-sync-gtasks-switch-account)
+    ("A" "Authorize again" org-sync-gtasks-authorize)]])
 
 (provide 'org-sync-gtasks)
 ;;; org-sync-gtasks.el ends here
