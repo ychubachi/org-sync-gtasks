@@ -1,5 +1,7 @@
 [[https://coveralls.io/github/ychubachi/org-sync-gtasks][https://coveralls.io/repos/github/ychubachi/org-sync-gtasks/badge.svg?branch=main]]
 
+English | [[file:README.ja.org][日本語]]
+
 * Org Sync GTasks
 Synchronize Org TODO lists with Google Tasks.
 
@@ -126,9 +128,10 @@ browser on the same computer.  To replace the client ID and the client secret,
 run =C-u M-x org-sync-gtasks-authorize=.
 
 The client ID, the client secret, the refresh token, and the email address are
-encrypted with GnuPG and stored in =org-sync-gtasks.plstore= in your Emacs directory.  You can change
-the path by customizing the =org-sync-gtasks-credential-file= variable.  They are
-decrypted once per Emacs session.  The names of the accounts are not encrypted.
+encrypted with GnuPG and stored in =org-sync-gtasks.plstore= in your Emacs
+directory.  You can change the path by customizing the
+=org-sync-gtasks-credential-file= variable.  They are decrypted once per Emacs
+session.  The names of the accounts are not encrypted.
 
 If you want to enter the GnuPG passphrase in the Emacs minibuffer, set the
 =epg-pinentry-mode= variable to =loopback=.
