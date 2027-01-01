@@ -28,6 +28,10 @@ The notes of the task are stored in the GTASKS-NOTES property.  Newlines are
 written as =\n= there.  Google Tasks stores only the date of a deadline, so the time
 of a deadline is kept only in the Org file.
 
+If emails are attached to the task in Google Tasks, links to them are stored in the
+GTASKS-LINK property.  Press =C-c C-o= on the headline to open them in your
+browser.  The attached emails cannot be changed from Org.
+
 If you use Org agenda files, the command asks for confirmation before it adds a
 new task from any other file, because =org-sync-gtasks-agenda= does not find the
 headline there and inserts the same task again.

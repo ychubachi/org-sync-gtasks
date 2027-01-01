@@ -2,7 +2,7 @@
 
 ;; Author: Yoshihide Chubachi
 ;; URL: https://github.com/ychubachi/org-sync-gtasks
-;; Version: 0.11.0
+;; Version: 0.11.1
 ;; Package-Requires: ((emacs "28.2") (org "9.5.2") (ht "2.4"))
 
 ;;; Commentary:
@@ -59,6 +59,27 @@ A property cannot have multiple lines, so newlines are written as \"\\n\"."
                                 (string-replace "\\" "\\\\")
                                 (string-replace "\n" "\\n")))))
 
+(defun org-sync-gtasks--put-links (gtask)
+  "Set links to the emails attached to GTASK to the headline.
+Delete the property if there are none.  The links are read-only in the Google
+Tasks API, so changes of the property are never sent."
+  (let ((value
+         (mapconcat
+          (lambda (link)
+            (org-link-make-string
+             (ht-get link "link")
+             (string-clean-whitespace (or (ht-get link "description") ""))))
+          (seq-filter (lambda (link)
+                        (and (equal (ht-get link "type") "email")
+                             (ht-get link "link")))
+                      (ht-get gtask "links"))
+          " ")))
+    ;; Do not modify the buffer if there are no changes.
+    (unless (equal value (or (org-entry-get nil "GTASKS-LINK") ""))
+      (if (equal value "")
+          (org-entry-delete nil "GTASKS-LINK")
+        (org-entry-put nil "GTASKS-LINK" value)))))
+
 (defun org-sync-gtasks--put-deadline (date)
   "Set the deadline of the headline to DATE, a string like \"2022-04-01\".
 The time, the repeater and the warning period of the deadline are kept.
@@ -93,6 +114,7 @@ Do nothing if GTASK is nil."
     (when (ht-get gtask "parent")
       (org-entry-put nil "GTASKS-PARENT" (ht-get gtask "parent")))
     (org-sync-gtasks--put-notes (ht-get gtask "notes"))
+    (org-sync-gtasks--put-links gtask)
     ;; Set the deadline first because `org-todo' may move it to the next one.
     (org-sync-gtasks--put-deadline
      (alist-get 'due (org-sync-gtasks--gtask-state gtask)))
@@ -358,6 +380,10 @@ org-sync-gtasks-agenda will insert this task again.  Continue? ")))
        ;; If the task has its task-id, update the headline or GTasks if needed.
        (let* ((gtask (org-sync-gtasks--get-gtask-from-cache-or-api
                       tasklist-id task-id cache)))
+         ;; Headlines synchronized by an older version do not have the links
+         ;; even if nothing is changed.
+         (unless (eq (ht-get gtask "deleted") t)
+           (org-sync-gtasks--put-links gtask))
          (pcase (let ((action (org-sync-gtasks--compare gtask)))
                   (if (memq action '(conflict deleted))
                       (funcall org-sync-gtasks--resolve-function action gtask)

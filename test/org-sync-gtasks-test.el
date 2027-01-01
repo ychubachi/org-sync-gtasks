@@ -1193,3 +1193,47 @@ DEADLINE: <2022-04-01 Fri 10:00-11:30 +1w -3d>\n")
           (should (equal (org-sync-gtasks--mode-line) " GTasks[50%%] ")))
       (org-sync-gtasks-mode-line-mode -1))
     (should (equal (default-value 'mode-line-misc-info) original))))
+
+(ert-deftest org-sync-gtasks--put-links-test ()
+  "Keep links to the attached emails in the property."
+  (let* ((email (lambda (url description)
+                  (ht ("type" "email") ("link" url) ("description" description))))
+         (url "https://mail.google.com/mail/#all/1")
+         (one (vector (funcall email url "Re: [重要]\n 会議")
+                      (ht ("type" "generic") ("link" "https://example.com/")))))
+    ;; The headline was synchronized without the links.
+    (org-sync-gtasks--test-synced (org-sync-gtasks--test-gtask)
+      (should-not (org-entry-get nil "GTASKS-LINK"))
+      (should (equal (org-sync-gtasks--test-sync
+                      (org-sync-gtasks--test-gtask "links" one))
+                     '(nil nil)))
+      (let ((value (org-entry-get nil "GTASKS-LINK")))
+        (should (string-match org-link-bracket-re value))
+        (should (equal (match-string 0 value) value))
+        (should (equal (match-string 1 value) url))
+        (should (string-search "会議" (match-string 2 value))))
+      ;; C-c C-o on the headline opens the link.
+      (let (opened)
+        (cl-letf (((symbol-function 'browse-url)
+                   (lambda (x &rest _) (setq opened x))))
+          (goto-char (point-min))
+          (org-open-at-point))
+        (should (equal opened url)))
+      ;; Nothing is modified the next time.
+      (set-buffer-modified-p nil)
+      (org-sync-gtasks--test-sync (org-sync-gtasks--test-gtask "links" one))
+      (should-not (buffer-modified-p))
+      ;; A change in Org is sent without the links.
+      (org-edit-headline "Changed")
+      (let ((sent (cadr (org-sync-gtasks--test-sync
+                         (org-sync-gtasks--test-gtask "links" one)))))
+        (should (equal (ht-get sent "title") "Changed"))
+        (should-not (ht-contains? sent "links"))))
+    ;; Two emails, and then none.
+    (org-sync-gtasks--test-synced
+        (org-sync-gtasks--test-gtask
+         "links" (vector (funcall email url "A") (funcall email url nil)))
+      (should (equal (org-entry-get nil "GTASKS-LINK")
+                     (format "[[%s][A]] [[%s]]" url url)))
+      (org-sync-gtasks--test-sync (org-sync-gtasks--test-gtask))
+      (should-not (org-entry-get nil "GTASKS-LINK")))))
