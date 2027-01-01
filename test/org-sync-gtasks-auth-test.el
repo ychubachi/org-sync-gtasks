@@ -167,4 +167,48 @@
                     (org-sync-gtasks--account-entry account))
                    account))))
 
+(ert-deftest org-sync-gtasks-email-test ()
+  "Save the email address, and show it with the account name."
+  (org-sync-gtasks--auth-test
+   (setq org-sync-gtasks--credentials
+         '(("default" :client-id "ID" :client-secret "SECRET"
+            :refresh-token "OLD")))
+   (let* (saved
+          scope
+          (granted (concat "openid " org-sync-gtasks--scope))
+          (id-token (concat "HEADER."
+                            (base64url-encode-string
+                             "{\"sub\":\"1\",\"email\":\"me@example.com\"}" t)
+                            ".SIGNATURE")))
+     (should (equal (org-sync-gtasks--describe-account "default")
+                    "default (unknown email address)"))
+     (cl-letf (((symbol-function 'org-sync-gtasks--receive-code)
+                (lambda (_state open)
+                  (funcall open "http://127.0.0.1:1")
+                  '("CODE" . "http://127.0.0.1:1")))
+               ((symbol-function 'browse-url)
+                (lambda (url &rest _)
+                  (setq scope (cadr (assoc "scope" (url-parse-query-string
+                                                    (cadr (split-string url "?"))))))))
+               ((symbol-function 'org-sync-gtasks--request-token)
+                (lambda (&rest _)
+                  `((access_token . "ACCESS") (refresh_token . "NEW")
+                    (expires_in . 3600) (scope . ,granted)
+                    (id_token . ,id-token))))
+               ((symbol-function 'org-sync-gtasks--save-credential)
+                (lambda (credential) (setq saved credential))))
+       (org-sync-gtasks-authorize)
+       (should (equal (split-string scope)
+                      (list org-sync-gtasks--scope "openid" "email")))
+       (should (equal saved '( :client-id "ID" :client-secret "SECRET"
+                               :refresh-token "NEW" :email "me@example.com")))
+       (should (equal (org-sync-gtasks--describe-account "default")
+                      "default (me@example.com)"))
+       ;; The user did not allow the access to Google Tasks.
+       (setq granted "openid email" saved nil)
+       (should-error (org-sync-gtasks-authorize))
+       (should-not saved)))
+   (dolist (response '(nil ((id_token . "BROKEN")) ((id_token . "A.B.C"))))
+     (should-not (org-sync-gtasks--id-token-email response)))))
+
 ;;; org-sync-gtasks-auth-test.el ends here

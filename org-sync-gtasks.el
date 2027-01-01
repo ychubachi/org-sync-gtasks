@@ -500,12 +500,29 @@ Keep the headline, and remove the properties and the tag of Google Tasks."
   (org-sync-gtasks--remove-properties))
 
 ;;; Mode line
+(defcustom org-sync-gtasks-mode-line-show-email nil
+  "Non-nil means to show the email address in the mode line.
+It is shown after the account name once the credential file is decrypted.
+This is used by `org-sync-gtasks-mode-line-mode'."
+  :type 'boolean
+  :group 'org-sync-gtasks)
+
 (defun org-sync-gtasks--mode-line ()
   "Return the current account for the mode line, or nil if not in `org-mode'."
   (when (derived-mode-p 'org-mode)
     ;; "%" is special in the mode line.
-    (format " GTasks[%s] "
-            (string-replace "%" "%%" org-sync-gtasks-account))))
+    (let ((email (when org-sync-gtasks-mode-line-show-email
+                   (org-sync-gtasks--account-email org-sync-gtasks-account))))
+      (propertize (format " GTasks[%s] "
+                          (string-replace
+                           "%" "%%"
+                           (concat org-sync-gtasks-account
+                                   (when email (concat ": " email)))))
+                  'help-echo
+                  (lambda (&rest _)
+                    (format "Google account: %s"
+                            (org-sync-gtasks--describe-account
+                             org-sync-gtasks-account)))))))
 
 ;;;###autoload
 (define-minor-mode org-sync-gtasks-mode-line-mode

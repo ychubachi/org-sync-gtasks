@@ -26,6 +26,7 @@ fi
 exec cask emacs -Q -L . \
      --eval "(setq load-prefer-newer t epg-pinentry-mode 'loopback)" \
      -l org-sync-gtasks.el \
+     --eval '(setq org-sync-gtasks-mode-line-show-email t)' \
      --eval '(org-sync-gtasks-mode-line-mode 1)' \
      --eval '(setq org-agenda-files (list (getenv "GTASKS_TEST_FILE")))' \
      --eval '(find-file (getenv "GTASKS_TEST_FILE"))' \
