@@ -65,6 +65,32 @@ task from Google Tasks, including its notes and attached emails.  It keeps the
 headline, and clears the same properties.  This command was named
 =org-sync-gtasks-unsync-at-point= before version 0.13.0.  The old name still works.
 
+** Multiple task lists
+Each headline remembers its own task list, regardless of the structure of your Org
+files.  You can move headlines anywhere, and their task lists do not change.
+
+- New tasks are added to the default task list.  To choose another one, run
+  =C-u M-x org-sync-gtasks-at-point=, or press =l= in the menu.
+- You can also write the name of a task list in the GTASKS-TASKLIST property before
+  you synchronize a headline, for example in a capture template.  If there is no
+  such task list, the command signals an error.
+- Headlines of task lists other than the default one have the GTASKS-TASKLIST
+  property.  After a headline is synchronized, changing this property has no
+  effect, because the GTASKS-TASKLIST-ID property is used.
+- =org-sync-gtasks-agenda= inserts new tasks only from the default task list.  To use
+  other task lists, set =org-sync-gtasks-tasklists=:
+
+#+begin_src emacs-lisp
+  ;; All task lists
+  (setq org-sync-gtasks-tasklists t)
+  ;; Only these task lists
+  (setq org-sync-gtasks-tasklists '("Research" "Office"))
+#+end_src
+
+Headlines that are already synchronized are updated regardless of this setting.  The
+names are searched in the current account, and names that are not found are shown at
+the end.
+
 ** Multiple accounts
 To use another Google account, run =M-x org-sync-gtasks-switch-account= and enter
 any name for it, such as =work=.  If the name is new, your browser opens, and you
@@ -158,7 +184,8 @@ If you use [[https://github.com/conao3/leaf.el][leaf.el]] with straight.el,
 #+end_src
 
 * Limitations
-- This package can handle only the default Google Tasks list of each account.
+- This package cannot move a task to another task list.  If you move a task in Google
+  Tasks, the result depends on whether Google Tasks keeps the ID of the task.
 
 * Development
 
