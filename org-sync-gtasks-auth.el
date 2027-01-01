@@ -27,6 +27,8 @@ Its contents are encrypted with GnuPG."
 (defvar org-sync-gtasks--auth-url "https://accounts.google.com/o/oauth2/v2/auth")
 (defvar org-sync-gtasks--token-url "https://oauth2.googleapis.com/token")
 (defvar org-sync-gtasks--scope "https://www.googleapis.com/auth/tasks")
+(defvar org-sync-gtasks--email-scope "openid email"
+  "The scope to know the email address of the account.")
 
 (defconst org-sync-gtasks--default-account "default"
   "The account of headlines which do not have the GTASKS-ACCOUNT property.")
@@ -40,7 +42,8 @@ This is any name you like, not an email address.  Use
 
 (defvar org-sync-gtasks--credentials nil
   "Alist of account names and their decrypted credentials.
-A credential is a plist of :client-id, :client-secret and :refresh-token.")
+A credential is a plist of :client-id, :client-secret, :refresh-token and
+:email.  Credentials saved by an older version do not have :email.")
 
 (defvar org-sync-gtasks--access-tokens nil
   "Alist of account names and their access tokens.
@@ -150,6 +153,30 @@ Return the access token."
                 (+ (float-time) (alist-get 'expires_in response 0) -60)))
     token))
 
+;;; Email address
+(defun org-sync-gtasks--id-token-email (response)
+  "Return the email address in the ID token of RESPONSE, or nil.
+The signature is not verified because the token endpoint sent it directly."
+  (ignore-errors
+    (alist-get 'email
+               (json-parse-string
+                (decode-coding-string
+                 (base64-decode-string
+                  (cadr (split-string (alist-get 'id_token response) "\\."))
+                  t)
+                 'utf-8)
+                :object-type 'alist))))
+
+(defun org-sync-gtasks--account-email (account)
+  "Return the email address of ACCOUNT, or nil if it is not known.
+This does not decrypt the credential file."
+  (plist-get (cdr (assoc account org-sync-gtasks--credentials)) :email))
+
+(defun org-sync-gtasks--describe-account (account)
+  "Return the name of ACCOUNT with its email address."
+  (format "%s (%s)" account
+          (or (org-sync-gtasks--account-email account) "unknown email address")))
+
 ;;; Authorization in the browser
 (defun org-sync-gtasks--random-string ()
   "Return a cryptographically secure random string."
@@ -237,7 +264,8 @@ Return the response of the token endpoint."
                           `(("client_id" ,(plist-get credential :client-id))
                             ("redirect_uri" ,redirect-uri)
                             ("response_type" "code")
-                            ("scope" ,org-sync-gtasks--scope)
+                            ("scope" ,(concat org-sync-gtasks--scope " "
+                                              org-sync-gtasks--email-scope))
                             ("state" ,state)
                             ("code_challenge" ,challenge)
                             ("code_challenge_method" "S256")
@@ -260,6 +288,10 @@ URL into a browser"
     (org-sync-gtasks--check-token-response response)
     (unless (alist-get 'refresh_token response)
       (error "GTasks: The response has no refresh token"))
+    ;; The user can uncheck some of the scopes.
+    (when-let ((scope (alist-get 'scope response)))
+      (unless (member org-sync-gtasks--scope (split-string scope))
+        (error "GTasks: The access to Google Tasks was not allowed")))
     response))
 
 (defun org-sync-gtasks--read-credential ()
@@ -282,17 +314,20 @@ if RESET is non-nil (interactively, with a prefix argument)."
                        (cdar org-sync-gtasks--credentials))))
          (credential (or stored (org-sync-gtasks--read-credential)))
          (response (org-sync-gtasks--authorize-in-browser credential))
-         (new (list :client-id (plist-get credential :client-id)
-                    :client-secret (plist-get credential :client-secret)
-                    :refresh-token (alist-get 'refresh_token response))))
+         (email (org-sync-gtasks--id-token-email response))
+         (new `( :client-id ,(plist-get credential :client-id)
+                 :client-secret ,(plist-get credential :client-secret)
+                 :refresh-token ,(alist-get 'refresh_token response)
+                 ,@(when email (list :email email)))))
     (setf (alist-get org-sync-gtasks-account org-sync-gtasks--credentials
                      nil nil #'equal)
           new)
     (org-sync-gtasks--set-access-token response)
     (org-sync-gtasks--save-credential new)
-    ;; Clear the message shown while waiting.
-    (message nil)
-    ;; (message "GTasks: Authorized")
+    (force-mode-line-update t)
+    ;; This also clears the message shown while waiting.
+    (message "Google account: %s"
+             (org-sync-gtasks--describe-account org-sync-gtasks-account))
     nil))
 
 ;;;###autoload
@@ -303,9 +338,15 @@ Authorize it in the browser if it is a new name.  RESET is passed to
   (interactive
    (progn
      (org-sync-gtasks--read-credential-file)
-     (list (completing-read
-            (format "Google account (current: %s): " org-sync-gtasks-account)
-            (mapcar #'car org-sync-gtasks--credentials) nil 'confirm)
+     (list (let ((completion-extra-properties
+                  (list :annotation-function
+                        (lambda (account)
+                          (concat "  " (or (org-sync-gtasks--account-email account)
+                                           "unknown email address"))))))
+             (completing-read
+              (format "Google account [current: %s]: "
+                      (org-sync-gtasks--describe-account org-sync-gtasks-account))
+              (mapcar #'car org-sync-gtasks--credentials) nil 'confirm))
            current-prefix-arg)))
   (setq account (string-trim account))
   (when (string-empty-p account)
@@ -316,7 +357,7 @@ Authorize it in the browser if it is a new name.  RESET is passed to
       (org-sync-gtasks-authorize reset)))
   (setq org-sync-gtasks-account account)
   (force-mode-line-update t)
-  (message "Google account: %s" account))
+  (message "Google account: %s" (org-sync-gtasks--describe-account account)))
 
 (defun org-sync-gtasks--access-token ()
   "Return a valid access token of the current account.

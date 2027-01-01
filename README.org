@@ -75,6 +75,19 @@ enable =org-sync-gtasks-mode-line-mode=:
   (org-sync-gtasks-mode-line-mode 1)
 #+end_src
 
+Move the mouse pointer over it to see the email address of the account.
+=org-sync-gtasks-switch-account= also shows the email addresses.  If you authorized
+an account with version 0.11.1 or older, its email address is unknown.  Switch to
+the account and run =M-x org-sync-gtasks-authorize= once to show it.  After you
+restart Emacs, the mode line shows the address once the credentials are decrypted.
+
+To always show the email address, like =GTasks[work: me@example.com]=, set
+=org-sync-gtasks-mode-line-show-email=:
+
+#+begin_src emacs-lisp
+  (setq org-sync-gtasks-mode-line-show-email t)
+#+end_src
+
 The accounts share the OAuth client described below.  If its consent screen is in
 testing, add every account as a test user.  To use a different client for a new
 account, run =C-u M-x org-sync-gtasks-switch-account=.
@@ -98,8 +111,8 @@ If the browser does not open, paste the URL copied to the kill ring into a
 browser on the same computer.  To replace the client ID and the client secret,
 run =C-u M-x org-sync-gtasks-authorize=.
 
-The client ID, the client secret, and the refresh token are encrypted with GnuPG
-and stored in =org-sync-gtasks.plstore= in your Emacs directory.  You can change
+The client ID, the client secret, the refresh token, and the email address are
+encrypted with GnuPG and stored in =org-sync-gtasks.plstore= in your Emacs directory.  You can change
 the path by customizing the =org-sync-gtasks-credential-file= variable.  They are
 decrypted once per Emacs session.  The names of the accounts are not encrypted.
 
