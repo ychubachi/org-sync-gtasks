@@ -2,7 +2,7 @@
 
 ;; Author: Yoshihide Chubachi
 ;; URL: https://github.com/ychubachi/org-sync-gtasks
-;; Version: 0.11.0
+;; Version: 0.11.1
 ;; Package-Requires: ((emacs "28.2") (org "9.5.2") (ht "2.4"))
 
 ;;; Commentary:
