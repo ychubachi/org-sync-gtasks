@@ -12,6 +12,8 @@
 ;; - `org-sync-gtasks-at-point'
 ;; - `org-sync-gtasks-agenda'
 ;; - `org-sync-gtasks-unsync-at-point'
+;; - `org-sync-gtasks-switch-account'
+;; - `org-sync-gtasks-mode-line-mode'
 
 ;;; Code:
 (require 'org)
@@ -29,6 +31,14 @@
   "Return the task list ID of the headline, or that of the default task list."
   (or (org-entry-get nil "GTASKS-TASKLIST-ID")
       (org-sync-gtasks--default-tasklist-id)))
+
+(defun org-sync-gtasks--headline-account ()
+  "Return the name of the Google account of the headline.
+It is the current account if the headline is not synchronized yet."
+  (or (org-entry-get nil "GTASKS-ACCOUNT")
+      (if (org-entry-get nil "GTASKS-ID")
+          org-sync-gtasks--default-account
+        org-sync-gtasks-account)))
 
 (defun org-sync-gtasks--get-notes ()
   "Return the notes of the headline, or nil if it has no notes."
@@ -74,6 +84,9 @@ Remove the deadline if DATE is nil."
 Do nothing if GTASK is nil."
   (when gtask
     (org-edit-headline (ht-get gtask "title"))
+    (if (equal org-sync-gtasks-account org-sync-gtasks--default-account)
+        (org-entry-delete nil "GTASKS-ACCOUNT")
+      (org-entry-put nil "GTASKS-ACCOUNT" org-sync-gtasks-account))
     (org-entry-put nil "GTASKS-TASKLIST-ID" tasklist-id)
     (org-entry-put nil "GTASKS-ID" (ht-get gtask "id"))
     (org-entry-put nil "GTASKS-ETAG" (ht-get gtask "etag"))
@@ -298,6 +311,9 @@ not same | changed     -> Ask which to keep.
 
 If the task was deleted in Google Tasks, ask what to do.
 
+A new task is added to the current account, `org-sync-gtasks-account'.  A
+synchronized headline always uses its own account.
+
 TASKLIST-ID is the task list of headlines which do not have one, and CACHE
 is a hash table of tasks already retrieved.  `org-sync-gtasks-agenda' uses
 them."
@@ -316,12 +332,12 @@ them."
            (not (y-or-n-p "This file is not an Org agenda file, so \
 org-sync-gtasks-agenda will insert this task again.  Continue? ")))
       (user-error "GTasks: Canceled"))
-  ;; Check TASKLIST-ID
-  (setq tasklist-id (or (org-entry-get nil "GTASKS-TASKLIST-ID")
-                        tasklist-id
-                        (org-sync-gtasks--get-or-default-tasklist-id)))
   ;; Update Org headline if needed.
-  (let* ((task (org-sync-gtasks--make-task-from-headline))
+  (let* ((org-sync-gtasks-account (org-sync-gtasks--headline-account))
+         (tasklist-id (or (org-entry-get nil "GTASKS-TASKLIST-ID")
+                          tasklist-id
+                          (org-sync-gtasks--get-or-default-tasklist-id)))
+         (task (org-sync-gtasks--make-task-from-headline))
          (task-id (ht-get task "id")))
     (org-sync-gtasks--update-todo-headline
      tasklist-id
@@ -379,8 +395,9 @@ org-sync-gtasks-agenda will insert this task again.  Continue? ")))
 (defun org-sync-gtasks-agenda ()
   "Synchronize the headlines in the Org agenda files with Google Tasks.
 
-Synchronize every TODO headline which has the GTASKS-ID property.  Then insert
-the other incomplete tasks in the default task list at point as new headlines.
+Synchronize every TODO headline of the current account which has the GTASKS-ID
+property.  Then insert the other incomplete tasks in the default task list at
+point as new headlines.  Headlines of the other accounts are not changed.
 
 Headlines that need your decision and headlines with errors are left unchanged,
 and they are shown at the end."
@@ -411,10 +428,13 @@ and they are shown at the end."
     (org-map-entries
      (lambda ()
        (when-let ((gtasks-id (org-entry-get nil "GTASKS-ID")))
-         ;; An error of a headline does not stop the others.
-         (condition-case err
-             (org-sync-gtasks-at-point tasklist-id cache)
-           (error (funcall report (error-message-string err))))
+         ;; The cache and the task list are those of the current account.
+         (when (equal (org-sync-gtasks--headline-account)
+                      org-sync-gtasks-account)
+           ;; An error of a headline does not stop the others.
+           (condition-case err
+               (org-sync-gtasks-at-point tasklist-id cache)
+             (error (funcall report (error-message-string err)))))
          (ht-remove! cache gtasks-id))) ; Remove this todo.
      "+TODO={.+}"
      'agenda)
@@ -444,13 +464,35 @@ Keep the headline, and remove the properties and the tag of Google Tasks."
                 (org-entry-get nil "GTASKS-ID")))
       (user-error "This headline is not synchronized with Google Tasks"))
   ;; Delete the GTasks task
-  (condition-case nil
-      (org-sync-gtasks--api-tasks-delete
-       (org-entry-get nil "GTASKS-TASKLIST-ID")
-       (org-entry-get nil "GTASKS-ID"))
-    ;; The task was already deleted.
-    (org-sync-gtasks-not-found nil))
+  (let ((org-sync-gtasks-account (org-sync-gtasks--headline-account)))
+    (condition-case nil
+        (org-sync-gtasks--api-tasks-delete
+         (org-entry-get nil "GTASKS-TASKLIST-ID")
+         (org-entry-get nil "GTASKS-ID"))
+      ;; The task was already deleted.
+      (org-sync-gtasks-not-found nil)))
   (org-sync-gtasks--remove-properties))
+
+;;; Mode line
+(defun org-sync-gtasks--mode-line ()
+  "Return the current account for the mode line, or nil if not in `org-mode'."
+  (when (derived-mode-p 'org-mode)
+    ;; "%" is special in the mode line.
+    (format " GTasks[%s] "
+            (string-replace "%" "%%" org-sync-gtasks-account))))
+
+;;;###autoload
+(define-minor-mode org-sync-gtasks-mode-line-mode
+  "Show the current Google account in the mode line of Org buffers."
+  :global t
+  :group 'org-sync-gtasks
+  (let ((item '(:eval (org-sync-gtasks--mode-line))))
+    (setq-default mode-line-misc-info
+                  (remove item (default-value 'mode-line-misc-info)))
+    (when org-sync-gtasks-mode-line-mode
+      (setq-default mode-line-misc-info
+                    (append (default-value 'mode-line-misc-info) (list item)))))
+  (force-mode-line-update t))
 
 (provide 'org-sync-gtasks)
 ;;; org-sync-gtasks.el ends here

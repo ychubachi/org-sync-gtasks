@@ -6,8 +6,9 @@
 
 (defmacro org-sync-gtasks--auth-test (&rest body)
   "Run BODY without any existing credential."
-  `(let* ((org-sync-gtasks--credential nil)
-          (org-sync-gtasks--access-token nil)
+  `(let* ((org-sync-gtasks-account "default")
+          (org-sync-gtasks--credentials nil)
+          (org-sync-gtasks--access-tokens nil)
           (org-sync-gtasks-authorization-timeout 5)
           (org-sync-gtasks-credential-file
            (expand-file-name "credential" (make-temp-file "gtasks-" t)))
@@ -94,26 +95,76 @@
 (ert-deftest org-sync-gtasks--access-token-test ()
   "Reuse the access token, refresh it, and authorize again if needed."
   (org-sync-gtasks--auth-test
-   (setq org-sync-gtasks--credential '(:client-id "ID" :client-secret "SECRET"
-                                                  :refresh-token "REFRESH"))
+   (setq org-sync-gtasks--credentials
+         '(("default" :client-id "ID" :client-secret "SECRET"
+            :refresh-token "REFRESH")))
    (let ((requests 0) response authorized)
      (cl-letf (((symbol-function 'org-sync-gtasks--request-token)
                 (lambda (&rest _) (setq requests (1+ requests)) response))
                ((symbol-function 'org-sync-gtasks-authorize)
                 (lambda (&rest _)
                   (setq authorized t
-                        org-sync-gtasks--access-token '("AGAIN" . 0)))))
+                        org-sync-gtasks--access-tokens
+                        '(("default" "AGAIN" . 0))))))
        (setq response '((access_token . "NEW") (expires_in . 3600)))
        (should (equal (org-sync-gtasks--access-token) "NEW"))
        (should (equal (org-sync-gtasks--access-token) "NEW"))
        (should (equal requests 1))
        ;; Expired
-       (setcdr org-sync-gtasks--access-token 0)
+       (setcdr (cdar org-sync-gtasks--access-tokens) 0)
        (setq response '((error . "invalid_client")))
        (should-error (org-sync-gtasks--access-token))
        (should-not authorized)
        (setq response '((error . "invalid_grant")))
        (should (equal (org-sync-gtasks--access-token) "AGAIN"))
        (should authorized)))))
+
+(ert-deftest org-sync-gtasks-switch-account-test ()
+  "Authorize a new account with the same client, and keep tokens separately."
+  (org-sync-gtasks--auth-test
+   (setq org-sync-gtasks--credentials
+         '(("default" :client-id "ID" :client-secret "SECRET"
+            :refresh-token "DEFAULT")))
+   (let (fail saved)
+     (cl-letf (((symbol-function 'org-sync-gtasks--authorize-in-browser)
+                (lambda (credential)
+                  (should (equal (plist-get credential :client-id) "ID"))
+                  (when fail (error "Denied"))
+                  '((access_token . "WORK-ACCESS") (refresh_token . "WORK")
+                    (expires_in . 3600))))
+               ((symbol-function 'org-sync-gtasks--request-token)
+                (lambda (credential _params)
+                  `((access_token . ,(plist-get credential :refresh-token))
+                    (expires_in . 3600))))
+               ((symbol-function 'org-sync-gtasks--save-credential)
+                (lambda (credential)
+                  (push (cons org-sync-gtasks-account credential) saved))))
+       ;; The account is not changed if the authorization fails.
+       (setq fail t)
+       (should-error (org-sync-gtasks-switch-account "work"))
+       (should (equal org-sync-gtasks-account "default"))
+       (should-error (org-sync-gtasks-switch-account " "))
+       (setq fail nil)
+       (org-sync-gtasks-switch-account "work")
+       (should (equal org-sync-gtasks-account "work"))
+       (should (equal saved '(("work" :client-id "ID" :client-secret "SECRET"
+                               :refresh-token "WORK"))))
+       (should (equal (org-sync-gtasks--access-token) "WORK-ACCESS"))
+       ;; A known account does not need the authorization.
+       (setq fail t)
+       (org-sync-gtasks-switch-account "default")
+       (should (equal (org-sync-gtasks--access-token) "DEFAULT"))
+       (org-sync-gtasks-switch-account "work")
+       (should (equal (org-sync-gtasks--access-token) "WORK-ACCESS"))))))
+
+(ert-deftest org-sync-gtasks--account-entry-test ()
+  "The default account uses the entry of the older versions."
+  (should (equal (org-sync-gtasks--account-entry "default") "google-tasks"))
+  (dolist (account '("default" "work" "a:b" "仕事 100%"))
+    (should (string-match-p "\\`[[:ascii:]]+\\'"
+                            (org-sync-gtasks--account-entry account)))
+    (should (equal (org-sync-gtasks--entry-account
+                    (org-sync-gtasks--account-entry account))
+                   account))))
 
 ;;; org-sync-gtasks-auth-test.el ends here
