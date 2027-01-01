@@ -8,8 +8,9 @@ This package provides these commands.
 
 1. =org-sync-gtasks-at-point=
 2. =org-sync-gtasks-agenda=
-3. =org-sync-gtasks-unsync-at-point=
-4. =org-sync-gtasks-switch-account=
+3. =org-sync-gtasks-unlink-at-point=
+4. =org-sync-gtasks-delete-at-point=
+5. =org-sync-gtasks-switch-account=
 
 Move your cursor to an Org TODO headline and run =M-x org-sync-gtasks-at-point=.
 A new task is then added to your default Google Tasks list, and several
@@ -46,8 +47,15 @@ Headlines that have been edited on both sides, whose tasks have been deleted in
 Google Tasks, or that cause errors are left unchanged and listed at the end.  Run
 =org-sync-gtasks-at-point= on them.
 
-=M-x org-sync-gtasks-unsync-at-point= removes the task from Google Tasks and
-clears all Google Tasks properties, such as GTASKS-ID, from the headline.
+=M-x org-sync-gtasks-unlink-at-point= stops synchronizing the headline.  It clears
+all Google Tasks properties, such as GTASKS-ID and GTASKS-NOTES, from the headline,
+and keeps the task in Google Tasks.  If the task is not completed,
+=org-sync-gtasks-agenda= inserts it again as a new headline.
+
+=M-x org-sync-gtasks-delete-at-point= asks for confirmation, and then deletes the
+task from Google Tasks, including its notes and attached emails.  It keeps the
+headline, and clears the same properties.  This command was named
+=org-sync-gtasks-unsync-at-point= before version 0.13.0.  The old name still works.
 
 ** Multiple accounts
 To use another Google account, run =M-x org-sync-gtasks-switch-account= and enter
@@ -56,7 +64,7 @@ choose the Google account there.  Your first account is named =default=.
 
 - New tasks are added to the current account.
 - Headlines of accounts other than =default= have the GTASKS-ACCOUNT property.
-  =org-sync-gtasks-at-point= and =org-sync-gtasks-unsync-at-point= always use the
+  =org-sync-gtasks-at-point= and =org-sync-gtasks-delete-at-point= always use the
   account of the headline, so you do not need to switch.
 - =org-sync-gtasks-agenda= synchronizes only the current account.  Headlines of
   the other accounts are not changed.

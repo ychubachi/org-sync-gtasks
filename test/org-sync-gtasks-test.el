@@ -593,24 +593,24 @@ Ref: https://github.com/bzg/org-mode/blob/6d73cd34a07796c33f9435bfc8c9a19e67656c
 :END:
 "))
 
-(ert-deftest org-sync-gtasks-unsync-at-point/check-org-mode ()
+(ert-deftest org-sync-gtasks-delete-at-point/check-org-mode ()
   "Error if not in org-mode"
-  (should-error (org-sync-gtasks-unsync-at-point)))
+  (should-error (org-sync-gtasks-delete-at-point)))
 
-(ert-deftest org-sync-gtasks-unsync-at-point/not-at-gtasks-task ()
-  "Test unsync."
+(ert-deftest org-sync-gtasks-delete-at-point/not-at-gtasks-task ()
+  "Test deletion."
   (org-sync-gtasks--test-with-org-buffer
    :input
    "* TODO headline
 "
    :target
-   (should-error (org-sync-gtasks-unsync-at-point))
+   (should-error (org-sync-gtasks-delete-at-point))
    :output
    "\\* TODO headline
 "))
 
-(ert-deftest org-sync-gtasks-unsync-at-point/unsync ()
-  "Test unsync."
+(ert-deftest org-sync-gtasks-delete-at-point/delete ()
+  "Test deletion."
   (org-sync-gtasks--test-with-org-buffer
    :input
    "* TODO headline :GTasks:
@@ -623,8 +623,9 @@ Ref: https://github.com/bzg/org-mode/blob/6d73cd34a07796c33f9435bfc8c9a19e67656c
 "
    :target
    (with-mock
+     (stub y-or-n-p => t)
      (stub org-sync-gtasks--api-tasks-delete => nil)
-     (org-sync-gtasks-unsync-at-point))
+     (org-sync-gtasks-delete-at-point))
    :output
    "\\* TODO headline
 "))
@@ -711,8 +712,9 @@ Return a list of its result, request method, headers and data."
         (org-sync-gtasks--update-todo-headline "TASKLIST-ID" gtask)
         (should (equal (org-get-tags nil t) '("work" "urgent" "GTasks")))))
     (with-mock
-      (stub org-sync-gtasks--api-tasks-delete => nil)
-      (org-sync-gtasks-unsync-at-point))
+      (stub y-or-n-p => t)
+     (stub org-sync-gtasks--api-tasks-delete => nil)
+      (org-sync-gtasks-delete-at-point))
     (should (equal (org-get-tags nil t) '("work" "urgent")))
     (should-not (org-entry-get nil "GTASKS-ID"))))
 
@@ -1049,12 +1051,13 @@ DEADLINE: <2022-04-01 Fri 10:00-11:30 +1w -3d>\n")
              (should (equal (org-entry-get nil "GTASKS-ID") "NEW"))
              (should (equal (org-get-tags nil t) '("work" "GTasks"))))))))))
 
-(ert-deftest org-sync-gtasks-unsync-at-point/already-deleted ()
-  "The headline can be unsynchronized after the task is deleted."
+(ert-deftest org-sync-gtasks-delete-at-point/already-deleted ()
+  "The headline can be unlinked after the task is deleted."
   (org-sync-gtasks--test-synced (org-sync-gtasks--test-gtask)
     (cl-letf (((symbol-function 'org-sync-gtasks--api-tasks-delete)
-               (lambda (&rest _) (signal 'org-sync-gtasks-not-found '("Not Found")))))
-      (org-sync-gtasks-unsync-at-point))
+               (lambda (&rest _) (signal 'org-sync-gtasks-not-found '("Not Found"))))
+              ((symbol-function 'y-or-n-p) (lambda (_) t)))
+      (org-sync-gtasks-delete-at-point))
     (should-not (string-match-p "GTASKS-" (buffer-string)))))
 
 (ert-deftest org-sync-gtasks--api-test/not-found ()
@@ -1125,13 +1128,14 @@ DEADLINE: <2022-04-01 Fri 10:00-11:30 +1w -3d>\n")
                  ((symbol-function 'org-sync-gtasks--default-tasklist-id)
                   (lambda () "LIST"))
                  ((symbol-function 'org-sync-gtasks--api-tasks-insert) record)
+                 ((symbol-function 'y-or-n-p) (lambda (_) t))
                  ((symbol-function 'org-sync-gtasks--api-tasks-get) record)
                  ((symbol-function 'org-sync-gtasks--api-tasks-delete) record))
         (org-sync-gtasks-at-point)
         (should (equal (org-entry-get nil "GTASKS-ACCOUNT") "work"))
         (setq org-sync-gtasks-account "default")
         (org-sync-gtasks-at-point)
-        (org-sync-gtasks-unsync-at-point)
+        (org-sync-gtasks-delete-at-point)
         (should (equal used '("work" "work" "work")))
         (should-not (string-match-p "GTASKS-" (buffer-string)))
         ;; The default account does not need the property.
@@ -1247,3 +1251,33 @@ DEADLINE: <2022-04-01 Fri 10:00-11:30 +1w -3d>\n")
                      (format "[[%s][A]] [[%s]]" url url)))
       (org-sync-gtasks--test-sync (org-sync-gtasks--test-gtask))
       (should-not (org-entry-get nil "GTASKS-LINK")))))
+
+(ert-deftest org-sync-gtasks-delete-at-point/cancel ()
+  "Nothing is changed if the user does not confirm."
+  (org-sync-gtasks--test-synced (org-sync-gtasks--test-gtask "notes" "Notes")
+    (org-entry-put nil "GTASKS-ACCOUNT" "work")
+    (let ((before (buffer-string)) prompt)
+      (cl-letf (((symbol-function 'y-or-n-p)
+                 (lambda (x) (setq prompt x) nil))
+                ((symbol-function 'org-sync-gtasks--api)
+                 (lambda (&rest _) (ert-fail "Sent a request"))))
+        ;; The old name also asks.
+        (should-error (with-suppressed-warnings
+                          ((obsolete org-sync-gtasks-unsync-at-point))
+                        (org-sync-gtasks-unsync-at-point))
+                      :type 'user-error))
+      (should (equal prompt
+                     "Delete \"Title\" and its notes from Google Tasks [work]? "))
+      (should (equal (buffer-string) before)))))
+
+(ert-deftest org-sync-gtasks-unlink-at-point-test ()
+  "Remove the properties without any requests."
+  (should-error (with-temp-buffer (org-sync-gtasks-unlink-at-point))
+                :type 'user-error)
+  (org-sync-gtasks--test-synced (org-sync-gtasks--test-gtask "notes" "Notes")
+    (cl-letf (((symbol-function 'org-sync-gtasks--api)
+               (lambda (&rest _) (ert-fail "Sent a request"))))
+      (org-sync-gtasks-unlink-at-point)
+      (should (equal (buffer-string) "* TODO Title\n"))
+      ;; The headline is not synchronized any more.
+      (should-error (org-sync-gtasks-unlink-at-point) :type 'user-error))))
