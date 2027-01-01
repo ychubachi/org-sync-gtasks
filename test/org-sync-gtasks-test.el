@@ -1291,3 +1291,154 @@ DEADLINE: <2022-04-01 Fri 10:00-11:30 +1w -3d>\n")
                    "Google Tasks [work: me@example.com]"))
     (setq org-sync-gtasks--credentials nil)
     (should (equal (org-sync-gtasks--menu-title) "Google Tasks [work]"))))
+
+;; Tests of multiple task lists
+(defmacro org-sync-gtasks--test-with-tasklists (tasks &rest body)
+  "Run BODY with the task lists \"Main\", \"Lab\" and \"Office\".
+Their IDs are M, L and O.  TASKS is an alist of these IDs and lists of tasks.
+Tasks inserted in BODY are pushed to the variable `inserted'."
+  (declare (indent 1))
+  `(let ((tasks ,tasks)
+         (org-sync-gtasks-account "default")
+         (org-sync-gtasks--tasklists nil)
+         (org-sync-gtasks-tasklists nil)
+         (inserted nil))
+     (ignore inserted)
+     (cl-letf (((symbol-function 'org-sync-gtasks--api-tasklists-list)
+                (lambda ()
+                  (ht ("items" (vconcat
+                                (mapcar (lambda (x)
+                                          (ht ("title" (car x)) ("id" (cdr x))))
+                                        '(("Main" . "M") ("Lab" . "L")
+                                          ("Office" . "O"))))))))
+               ((symbol-function 'org-sync-gtasks--api-tasks-list)
+                (lambda (id) (ht ("items" (vconcat (alist-get id tasks nil nil #'equal))))))
+               ((symbol-function 'org-sync-gtasks--api-tasks-get)
+                (lambda (list id)
+                  (or (seq-find (lambda (x) (equal (ht-get x "id") id))
+                                (alist-get list tasks nil nil #'equal))
+                      (signal 'org-sync-gtasks-not-found '("Not Found")))))
+               ((symbol-function 'org-sync-gtasks--api-tasks-insert)
+                (lambda (list task)
+                  (push (cons list (ht-get task "title")) inserted)
+                  (org-sync-gtasks--test-gtask "title" (ht-get task "title")
+                                               "id" "NEW"))))
+       ,@body)))
+
+(ert-deftest org-sync-gtasks-tasklist-test/at-point ()
+  "Add a headline to the default, chosen or written task list."
+  ;; (PROPERTY PREFIX-ARGUMENT TASKLIST-ID NAME)
+  (dolist (case '((nil nil "M" nil)
+                  (nil (4) "L" "Lab")
+                  ("Office" nil "O" "Office")
+                  ("Office" (4) "L" "Lab")
+                  ("Main" nil "M" nil)))
+    (pcase-let ((`(,property ,current-prefix-arg ,id ,name) case))
+      (org-sync-gtasks--test-with-tasklists nil
+        (with-temp-buffer
+          (let ((org-agenda-files nil))
+            (org-mode)
+            (insert "* TODO Title\n")
+            (when property (org-entry-put nil "GTASKS-TASKLIST" property))
+            (cl-letf (((symbol-function 'completing-read)
+                       (lambda (_prompt names &rest _)
+                         (should (equal names '("Main" "Lab" "Office")))
+                         "Lab")))
+              (call-interactively #'org-sync-gtasks-at-point)
+              (should (equal inserted (list (cons id "Title"))))
+              (should (equal (org-entry-get nil "GTASKS-TASKLIST-ID") id))
+              (should (equal (org-entry-get nil "GTASKS-TASKLIST") name))
+              ;; The task list cannot be chosen again.
+              (let ((current-prefix-arg '(4)))
+                (should-error (call-interactively #'org-sync-gtasks-at-point)
+                              :type 'user-error)))))))))
+
+(ert-deftest org-sync-gtasks-tasklist-test/unknown-name ()
+  "Do not add a task if the task list is not found."
+  (org-sync-gtasks--test-with-tasklists nil
+    (with-temp-buffer
+      (let ((org-agenda-files nil))
+        (org-mode)
+        (insert "* TODO Title\n")
+        (org-entry-put nil "GTASKS-TASKLIST" "Typo")
+        (should-error (org-sync-gtasks-at-point) :type 'user-error)
+        (should-not inserted)))))
+
+(ert-deftest org-sync-gtasks-tasklist-test/add-again ()
+  "Keep the task list when a deleted task is added again."
+  (org-sync-gtasks--test-with-tasklists nil
+    (with-temp-buffer
+      (let ((org-agenda-files nil)
+            (org-sync-gtasks--resolve-function (lambda (&rest _) 'insert)))
+        (org-mode)
+        (insert "* TODO Title\n")
+        (dolist (x '(("ID" . "GONE") ("TASKLIST" . "Lab") ("TASKLIST-ID" . "L")))
+          (org-entry-put nil (concat "GTASKS-" (car x)) (cdr x)))
+        (org-sync-gtasks-at-point)
+        (should (equal inserted '(("L" . "Title"))))
+        (should (equal (org-entry-get nil "GTASKS-ID") "NEW"))
+        (should (equal (org-entry-get nil "GTASKS-TASKLIST") "Lab"))))))
+
+(ert-deftest org-sync-gtasks-tasklist-test/agenda ()
+  "Insert new tasks of the selected task lists, and update the headlines."
+  ;; (TASKLISTS INSERTED-HEADLINES PROBLEM)
+  (dolist (case '((nil ("m") nil)
+                  (t ("l" "m" "o") nil)
+                  (("Lab" "Typo") ("l") "Typo")))
+    (let* ((file (make-temp-file "gtasks-" nil ".org" "* Parent
+** TODO old
+:PROPERTIES:
+:GTASKS-TASKLIST-ID: L
+:GTASKS-ID: old
+:GTASKS-ETAG: OLD
+:END:
+** TODO moved
+:PROPERTIES:
+:GTASKS-TASKLIST: Lab
+:GTASKS-TASKLIST-ID: L
+:GTASKS-ID: moved
+:END:
+* New
+"))
+           (org-agenda-files (list file))
+           (new (lambda (id) (org-sync-gtasks--test-gtask "title" id "id" id)))
+           (shown ""))
+      (unwind-protect
+          (with-current-buffer (find-file-noselect file)
+            (org-sync-gtasks--test-with-tasklists
+                (list (list "M" (funcall new "m") (funcall new "moved"))
+                      (list "L" (funcall new "l") (funcall new "old"))
+                      (list "O" (funcall new "o")))
+              (setq org-sync-gtasks-tasklists (car case))
+              (goto-char (point-max))
+              (cl-letf (((symbol-function 'message)
+                         (lambda (x &rest args)
+                           (when (stringp x)
+                             (setq shown (concat shown (apply #'format x args)))))))
+                (org-sync-gtasks-agenda))
+              (should-not inserted)
+              (let ((result (org-map-entries
+                             (lambda ()
+                               (list (org-entry-get nil "ITEM")
+                                     (org-entry-get nil "GTASKS-TASKLIST-ID")
+                                     (org-entry-get nil "GTASKS-TASKLIST")))
+                             "+TODO={.+}")))
+                ;; The headline is updated even if its list is not selected.
+                (should (member '("old" "L" "Lab") result))
+                (when (member (car case) '(nil t))
+                  (should (member '("moved" "M" nil) result)))
+                (should (equal (sort (delq nil
+                                           (mapcar (lambda (x)
+                                                     (and (equal (length (car x)) 1)
+                                                          (car x)))
+                                                   result))
+                                     #'string<)
+                               (nth 1 case)))
+                (when (member "o" (nth 1 case))
+                  (should (member '("o" "O" "Office") result))))
+              (if (nth 2 case)
+                  (should (string-search (nth 2 case) shown))
+                (should-not (string-search "problems" shown))))
+            (set-buffer-modified-p nil)
+            (kill-buffer))
+        (delete-file file)))))
