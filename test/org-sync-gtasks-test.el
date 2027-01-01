@@ -1108,3 +1108,88 @@ DEADLINE: <2022-04-01 Fri 10:00-11:30 +1w -3d>\n")
                        "TODO NEW TITLE"))))))
 
 ;;; org-sync-gtasks-test.el ends here
+
+;; Tests of multiple accounts
+(ert-deftest org-sync-gtasks-account-test/at-point ()
+  "A new task uses the current account, and then the headline keeps it."
+  (with-temp-buffer
+    (let ((org-agenda-files nil)
+          (org-sync-gtasks-account "work")
+          used)
+      (org-mode)
+      (insert "* TODO Title\n")
+      (goto-char (point-min))
+      (cl-letf* ((record (lambda (&rest _)
+                           (push org-sync-gtasks-account used)
+                           (org-sync-gtasks--test-gtask)))
+                 ((symbol-function 'org-sync-gtasks--default-tasklist-id)
+                  (lambda () "LIST"))
+                 ((symbol-function 'org-sync-gtasks--api-tasks-insert) record)
+                 ((symbol-function 'org-sync-gtasks--api-tasks-get) record)
+                 ((symbol-function 'org-sync-gtasks--api-tasks-delete) record))
+        (org-sync-gtasks-at-point)
+        (should (equal (org-entry-get nil "GTASKS-ACCOUNT") "work"))
+        (setq org-sync-gtasks-account "default")
+        (org-sync-gtasks-at-point)
+        (org-sync-gtasks-unsync-at-point)
+        (should (equal used '("work" "work" "work")))
+        (should-not (string-match-p "GTASKS-" (buffer-string)))
+        ;; The default account does not need the property.
+        (org-sync-gtasks-at-point)
+        (should-not (org-entry-get nil "GTASKS-ACCOUNT"))
+        (setq org-sync-gtasks-account "work")
+        (org-sync-gtasks-at-point)
+        (should (equal (seq-take used 2) '("default" "default")))
+        (should-not (org-entry-get nil "GTASKS-ACCOUNT"))))))
+
+(ert-deftest org-sync-gtasks-account-test/agenda ()
+  "Synchronize only the headlines of the current account."
+  (dolist (case '(("default" "A") ("work" "B")))
+    (let* ((file (make-temp-file "gtasks-" nil ".org"
+                                 "* TODO A
+:PROPERTIES:
+:GTASKS-ID: A
+:END:
+* TODO B
+:PROPERTIES:
+:GTASKS-ACCOUNT: work
+:GTASKS-ID: B
+:END:
+"))
+           (org-agenda-files (list file))
+           (org-sync-gtasks-account (car case))
+           synced)
+      (unwind-protect
+          (with-current-buffer (find-file-noselect file)
+            (cl-letf (((symbol-function 'org-sync-gtasks--default-tasklist-id)
+                       (lambda () "LIST"))
+                      ((symbol-function 'org-sync-gtasks--make-tasklist-cache)
+                       (lambda (_) (ht ("NEW" (org-sync-gtasks--test-gtask
+                                              "title" "New" "id" "NEW")))))
+                      ((symbol-function 'org-sync-gtasks-at-point)
+                       (lambda (&rest _) (push (org-entry-get nil "ITEM") synced))))
+              (goto-char (point-max))
+              (org-sync-gtasks-agenda))
+            (should (equal synced (cdr case)))
+            (goto-char (point-min))
+            (re-search-forward "^\\* TODO New")
+            (should (equal (org-sync-gtasks--headline-account) (car case)))
+            (set-buffer-modified-p nil)
+            (kill-buffer))
+        (delete-file file)))))
+
+(ert-deftest org-sync-gtasks-mode-line-mode-test ()
+  "Show the account only in Org buffers while the mode is enabled."
+  (let ((original (default-value 'mode-line-misc-info))
+        (org-sync-gtasks-account "50%"))
+    (unwind-protect
+        (with-temp-buffer
+          (org-sync-gtasks-mode-line-mode 1)
+          (org-sync-gtasks-mode-line-mode 1)
+          (should (equal (length (default-value 'mode-line-misc-info))
+                         (1+ (length original))))
+          (should-not (org-sync-gtasks--mode-line))
+          (org-mode)
+          (should (equal (org-sync-gtasks--mode-line) " GTasks[50%%] ")))
+      (org-sync-gtasks-mode-line-mode -1))
+    (should (equal (default-value 'mode-line-misc-info) original))))

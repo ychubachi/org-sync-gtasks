@@ -4,11 +4,12 @@
 Synchronize Org TODO lists with Google Tasks.
 
 * Usage
-This package provides three commands.
+This package provides these commands.
 
 1. =org-sync-gtasks-at-point=
 2. =org-sync-gtasks-agenda=
 3. =org-sync-gtasks-unsync-at-point=
+4. =org-sync-gtasks-switch-account=
 
 Move your cursor to an Org TODO headline and run =M-x org-sync-gtasks-at-point=.
 A new task is then added to your default Google Tasks list, and several
@@ -44,6 +45,36 @@ Google Tasks, or that cause errors are left unchanged and listed at the end.  Ru
 =M-x org-sync-gtasks-unsync-at-point= removes the task from Google Tasks and
 clears all Google Tasks properties, such as GTASKS-ID, from the headline.
 
+** Multiple accounts
+To use another Google account, run =M-x org-sync-gtasks-switch-account= and enter
+any name for it, such as =work=.  If the name is new, your browser opens, and you
+choose the Google account there.  Your first account is named =default=.
+
+- New tasks are added to the current account.
+- Headlines of accounts other than =default= have the GTASKS-ACCOUNT property.
+  =org-sync-gtasks-at-point= and =org-sync-gtasks-unsync-at-point= always use the
+  account of the headline, so you do not need to switch.
+- =org-sync-gtasks-agenda= synchronizes only the current account.  Headlines of
+  the other accounts are not changed.
+
+The current account is reset when you restart Emacs.  To start with another
+account, set =org-sync-gtasks-account=:
+
+#+begin_src emacs-lisp
+  (setq org-sync-gtasks-account "work")
+#+end_src
+
+To show the current account in the mode line of Org buffers, like =GTasks[work]=,
+enable =org-sync-gtasks-mode-line-mode=:
+
+#+begin_src emacs-lisp
+  (org-sync-gtasks-mode-line-mode 1)
+#+end_src
+
+The accounts share the OAuth client described below.  If its consent screen is in
+testing, add every account as a test user.  To use a different client for a new
+account, run =C-u M-x org-sync-gtasks-switch-account=.
+
 * Configuration
 
 Create an OAuth client in the Google Cloud Console:
@@ -66,7 +97,7 @@ run =C-u M-x org-sync-gtasks-authorize=.
 The client ID, the client secret, and the refresh token are encrypted with GnuPG
 and stored in =org-sync-gtasks.plstore= in your Emacs directory.  You can change
 the path by customizing the =org-sync-gtasks-credential-file= variable.  They are
-decrypted once per Emacs session.
+decrypted once per Emacs session.  The names of the accounts are not encrypted.
 
 If you want to enter the GnuPG passphrase in the Emacs minibuffer, set the
 =epg-pinentry-mode= variable to =loopback=.
@@ -93,7 +124,7 @@ If you use [[https://github.com/conao3/leaf.el][leaf.el]] with straight.el,
 #+end_src
 
 * Limitations
-- This package can handle only your default Google Tasks list.
+- This package can handle only the default Google Tasks list of each account.
 
 * Development
 
