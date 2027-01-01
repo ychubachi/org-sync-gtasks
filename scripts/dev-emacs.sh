@@ -28,6 +28,7 @@ exec cask emacs -Q -L . \
      -l org-sync-gtasks.el \
      --eval '(setq org-sync-gtasks-mode-line-show-email t)' \
      --eval '(org-sync-gtasks-mode-line-mode 1)' \
+     --eval '(global-set-key (kbd "C-c g") (quote org-sync-gtasks))' \
      --eval '(setq org-agenda-files (list (getenv "GTASKS_TEST_FILE")))' \
      --eval '(find-file (getenv "GTASKS_TEST_FILE"))' \
      "$@"

@@ -12,6 +12,12 @@ This package provides these commands.
 4. =org-sync-gtasks-delete-at-point=
 5. =org-sync-gtasks-switch-account=
 
+=M-x org-sync-gtasks= shows a menu of them, so you only need to bind one key:
+
+#+begin_src emacs-lisp
+  (global-set-key (kbd "C-c g") #'org-sync-gtasks)
+#+end_src
+
 Move your cursor to an Org TODO headline and run =M-x org-sync-gtasks-at-point=.
 A new task is then added to your default Google Tasks list, and several
 properties of that task are added to the headline.  The most important one is
