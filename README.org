@@ -6,6 +6,9 @@ English | [[file:README.ja.org][日本語]]
 Synchronize Org TODO lists with Google Tasks.
 
 * Usage
+For step-by-step instructions for common situations, see the user manual,
+[[file:docs/manual.ja.org][docs/manual.ja.org]] (in Japanese).
+
 This package provides these commands.
 
 1. =org-sync-gtasks-at-point=
@@ -17,7 +20,7 @@ This package provides these commands.
 =M-x org-sync-gtasks= shows a menu of them, so you only need to bind one key:
 
 #+begin_src emacs-lisp
-  (global-set-key (kbd "C-c g") #'org-sync-gtasks)
+  (global-set-key (kbd "C-c t") #'org-sync-gtasks)
 #+end_src
 
 Move your cursor to an Org TODO headline and run =M-x org-sync-gtasks-at-point=.
