@@ -189,6 +189,9 @@ If you use [[https://github.com/conao3/leaf.el][leaf.el]] with straight.el,
 
 * Development
 
+For UML diagrams of how this package works inside, see
+[[file:docs/architecture.ja.org][docs/architecture.ja.org]] (in Japanese).
+
 This project uses [[https://github.com/cask/cask][Cask]] to manage its dependencies.  Install Cask first, then run:
 
 #+begin_src sh

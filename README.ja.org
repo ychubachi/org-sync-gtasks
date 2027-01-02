@@ -146,6 +146,8 @@ Emacs 28.2 以降が必要です。
 - タスクを別のリストへ移す機能はありません。Google Tasks 側で移した場合の動作は、タスクの ID が保たれるかどうかによって変わります。
 
 * 開発
+内部の動作を説明する UML 図は [[file:docs/architecture.ja.org][docs/architecture.ja.org]] にあります。
+
 依存パッケージの管理には [[https://github.com/cask/cask][Cask]] を使っています。Cask をインストールしてから、次を実行してください。
 
 #+begin_src sh
