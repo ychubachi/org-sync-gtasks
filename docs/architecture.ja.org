@@ -1,0 +1,290 @@
+#+title: org-sync-gtasks の内部動作
+#+language: ja
+
+v0.14.0 のコードをもとにした UML 図です。
+関数名は共通の接頭辞 ~org-sync-gtasks-~ を省いています。
+
+図は Mermaid で書いてあり、GitHub ではそのまま図として表示されます。
+コンポーネント図とアクティビティ図は、フローチャートの記法で代用しています。
+
+* 3つのファイルが、操作・通信・認証を分担する
+コンポーネント図。
+依存は上から下への一方向です。
+同期の判断はすべて一番上の ~org-sync-gtasks.el~ にあり、API層はHTTPの送受信だけを受け持ちます。
+
+#+begin_src mermaid
+flowchart TB
+  user(["利用者"])
+  subgraph emacs["Emacs"]
+    main["«component»<br/>org-sync-gtasks.el<br/>コマンドと変更の判定"]
+    api["«component»<br/>org-sync-gtasks-api.el<br/>Tasks APIの呼び出し"]
+    auth["«component»<br/>org-sync-gtasks-auth.el<br/>OAuthとアカウント"]
+  end
+  org[("Orgファイル<br/>見出しとプロパティ")]
+  store[("org-sync-gtasks.plstore<br/>GnuPGで暗号化")]
+  tasks["«external»<br/>Google Tasks API"]
+  oauth["«external»<br/>Google OAuth"]
+  browser["«external»<br/>ブラウザ"]
+  user -->|"メニュー、コマンド"| main
+  main -->|"読み書き"| org
+  main -->|"一覧・取得・追加・更新・削除"| api
+  main -->|"アカウントの切り替え"| auth
+  api -->|"アクセストークンを要求"| auth
+  api -->|"HTTPS / JSON"| tasks
+  auth -->|"復号・暗号化"| store
+  auth -->|"トークンの取得と更新"| oauth
+  auth -->|"認証ページを開く"| browser
+  browser -->|"認可コード（127.0.0.1）"| auth
+#+end_src
+
+* 見出し1件の同期は、取得してから比べる
+~at-point~ のシーケンス図。
+未同期なら追加し、同期済みなら先にGoogle側の最新を取得して、送るか取り込むかを決めます。
+追加・送信・取り込みのあとは、サーバーが返した内容を見出しに書き戻します。
+
+#+begin_src mermaid
+sequenceDiagram
+  actor U as 利用者
+  participant M as at-point
+  participant O as Org見出し
+  participant A as api.el
+  participant G as Google Tasks
+  U->>M: 実行（C-uでリストを選択）
+  M->>O: アカウント、リスト、内容を読む
+  alt GTASKS-IDがない（未同期）
+    opt agendaファイルではない
+      M->>U: 続けるか確認
+    end
+    M->>A: tasks-insert
+    A->>G: POST
+    G-->>M: 作成されたタスク
+  else GTASKS-IDがある（同期済み）
+    M->>A: tasks-get
+    A->>G: GET
+    G-->>M: 最新のタスク（404なら削除扱い）
+    M->>O: メールのリンクとリスト名を更新
+    M->>M: compareで判定
+    alt push
+      M->>A: tasks-patch
+      A->>G: PATCH
+      G-->>M: 更新後のタスク
+    else pull
+      Note over M: 取得したタスクをそのまま使う
+    else conflict / deleted
+      M->>U: どうするか尋ねる
+      U-->>M: push、pull、unlink、insert、中止
+      Note over M: 選ばれた操作を実行
+    else keep
+      Note over M: 何もしない
+    end
+  end
+  opt 書き戻すタスクがある
+    M->>O: 見出し、期限、GTASKS-*、タグを更新
+    M->>O: GTASKS-SYNCEDに内容のハッシュを記録
+  end
+#+end_src
+
+* ETagとハッシュで、どちら側が変わったかを見分ける
+~compare~ のアクティビティ図。
+Google側の変更は ~GTASKS-ETAG~ とETagの違いで、Org側の変更は ~GTASKS-SYNCED~ と現在のハッシュの違いで分かります。
+ハッシュの対象は、タイトル、状態、期限の日付、メモの4つです。
+
+#+begin_src mermaid
+flowchart TB
+  s((" ")) --> d{"Google側で<br/>削除された？"}
+  d -->|"[はい]"| deleted(["deleted<br/>利用者に尋ねる"])
+  d -->|"[いいえ]"| same{"4項目の内容が<br/>両側で同じ？"}
+  same -->|"[はい]"| meta{"ETagかハッシュが違う、<br/>またはTODOがない？"}
+  meta -->|"[はい]"| pull(["pull<br/>Orgへ取り込む"])
+  meta -->|"[いいえ]"| keep(["keep<br/>何もしない"])
+  same -->|"[いいえ]"| local{"Org側が<br/>変わった？"}
+  local -->|"[いいえ]"| r1{"Google側が<br/>変わった？"}
+  r1 -->|"[はい]"| pull
+  r1 -->|"[いいえ]"| keep
+  local -->|"[はい]"| r2{"Google側が<br/>変わった？"}
+  r2 -->|"[はい]"| conflict(["conflict<br/>利用者に尋ねる"])
+  r2 -->|"[いいえ]"| old{"SYNCEDがなく、<br/>メモが違う？"}
+  old -->|"[はい]"| conflict
+  old -->|"[いいえ]"| push(["push<br/>Googleへ送る"])
+#+end_src
+
+最後の分岐は、ハッシュを記録しない古い版で同期した見出しのためのものです。
+Google側のメモを壊さないよう、送らずに尋ねます。
+
+* 見出しは「同期済み」を中心に状態を移る
+状態遷移図。
+これらの状態はどこかに保存されているのではなく、同期のたびに見出しのプロパティとGoogle側のタスクから求めます。
+
+#+begin_src mermaid
+stateDiagram-v2
+  direction LR
+  state "未同期" as New
+  state "同期済み" as Synced
+  state "Orgだけ変更" as Local
+  state "Googleだけ変更" as Remote
+  state "両側で変更" as Both
+  state "Google側で削除" as Deleted
+  [*] --> New : Orgで見出しを作る
+  [*] --> Synced : agendaが新しいタスクを挿入
+  New --> Synced : at-point（追加）
+  Synced --> Local : Orgで編集
+  Synced --> Remote : Googleで編集
+  Local --> Both : Googleで編集
+  Remote --> Both : Orgで編集
+  Local --> Synced : push
+  Remote --> Synced : pull
+  Both --> Synced : pushかpullを選ぶ
+  Synced --> Deleted : Googleで削除
+  Deleted --> Synced : もう一度追加
+  Synced --> New : unlink / delete
+#+end_src
+
+~unlink~ はGoogleのタスクを残し、 ~delete~ は確認のうえGoogleのタスクも消します。
+どちらも ~GTASKS-ID~ のある見出しなら、どの状態からでも実行できます。
+Google側で削除されていたときは、もう一度追加する代わりに連携を外して「未同期」に戻すこともできます。
+
+* agendaの同期は、先に一覧を取って通信を減らす
+agenda のシーケンス図。
+対象リストのタスクをまとめて取得してから、agendaファイルの見出しを1件ずつ ~at-point~ に渡します。
+最後まで見出しと対応しなかった未完了タスクが、新しい見出しになります。
+
+#+begin_src mermaid
+sequenceDiagram
+  actor U as 利用者
+  participant M as agenda
+  participant C as キャッシュ
+  participant O as agendaファイル
+  participant P as at-point
+  participant G as Google Tasks
+  U->>M: 実行
+  M->>G: タスクリストの一覧を取得
+  loop 対象のタスクリストごと
+    M->>G: タスク一覧を取得（100件ずつ）
+    M->>C: タスクと所属リストを記録
+  end
+  loop GTASKS-IDがあるTODO見出しごと
+    M->>O: 見出しを読む
+    opt 現在のアカウントの見出し
+      opt 別のリストへ移っている
+        M->>O: GTASKS-TASKLIST-IDを直す
+      end
+      M->>P: キャッシュを渡して同期
+      opt 要取得
+        P->>G: GET
+      end
+      opt push
+        P->>G: PATCH
+      end
+      P-->>M: 競合、削除、エラーは記録して次へ
+    end
+    M->>C: そのタスクを除く
+  end
+  loop キャッシュに残った未完了タスクごと
+    M->>O: カーソル位置に新しい見出しを挿入
+  end
+  M-->>U: 問題があれば見出しを表示
+#+end_src
+
+agendaの実行中は利用者に尋ねません。
+競合や削除は変更せずに残るので、その見出しで ~at-point~ を実行して解決します。
+「要取得」は、タスクがキャッシュになく、見出しと ~GTASKS-STATUS~ の両方が完了になっているわけでもない場合です。
+
+* ブラウザでの認証は、更新用トークンが使えないときだけ
+~access-token~ のシーケンス図。
+API呼び出しのたびに通ります。
+アクセストークンはEmacsのメモリーだけに置き、ファイルには暗号化した更新用トークンなどを保存します。
+
+#+begin_src mermaid
+sequenceDiagram
+  participant A as api.el
+  participant T as auth.el
+  participant F as plstore（GnuPG）
+  participant B as ブラウザ
+  participant G as Google OAuth
+  A->>T: access-token
+  alt メモリーに有効なトークンがある
+    T-->>A: アクセストークン
+  else ない、または期限切れ
+    opt まだ復号していない
+      T->>F: 全アカウントの認証情報を復号
+    end
+    opt 更新用トークンがある
+      T->>G: refresh_tokenを送信
+      G-->>T: 新しいトークン、またはinvalid_grant
+    end
+    opt 更新用トークンがない、またはinvalid_grant
+      T->>T: 127.0.0.1で待ち受け、stateとPKCEを用意
+      T->>B: 認証ページを開く
+      B->>G: アカウントを選んで許可
+      G-->>B: 127.0.0.1へリダイレクト
+      B->>T: 認可コードとstate
+      T->>G: 認可コードとcode_verifier
+      G-->>T: アクセス用と更新用のトークン、ID token
+      T->>T: Tasksの権限を確認、メールアドレスを取り出す
+      T->>F: 認証情報を暗号化して保存
+    end
+    T-->>A: アクセストークン
+  end
+#+end_src
+
+クライアントIDとシークレットが未保存なら、ほかのアカウントのものを使い、それもなければ入力を求めます。
+
+* 対応関係は、見出しのプロパティがすべて持つ
+概念上のクラス図。
+実際のコードにクラスはなく、見出しのプロパティ、ハッシュテーブル、連想リストです。
+どのタスクに対応するかは見出しごとに記録するので、Orgの階層とタスクリストは独立しています。
+
+#+begin_src mermaid
+classDiagram
+  direction LR
+  class Headline["Org見出し"] {
+    タイトル
+    TODO状態
+    DEADLINE
+    GTASKS-ACCOUNT
+    GTASKS-TASKLIST
+    GTASKS-TASKLIST-ID
+    GTASKS-ID
+    GTASKS-ETAG
+    GTASKS-SYNCED
+    GTASKS-NOTES
+    GTASKS-LINK
+    GTASKS-STATUS
+  }
+  class Task["Googleのタスク"] {
+    id
+    etag
+    title
+    status
+    due
+    notes
+    links
+    deleted
+  }
+  class Tasklist["タスクリスト"] {
+    id
+    title
+  }
+  class Account["アカウント"] {
+    名前
+  }
+  class Credential["認証情報（暗号化）"] {
+    client-id
+    client-secret
+    refresh-token
+    email
+  }
+  class Token["アクセストークン（メモリー）"] {
+    token
+    有効期限
+  }
+  Headline "0..*" --> Task : GTASKS-IDで0か1件に対応
+  Tasklist "1" *-- "0..*" Task
+  Account "1" *-- "1..*" Tasklist
+  Account "1" -- "0..1" Credential
+  Account "1" -- "0..1" Token
+#+end_src
+
+~GTASKS-ACCOUNT~ がない同期済みの見出しは、 ~default~ アカウントのものとして扱います。
+~GTASKS-TASKLIST~ は既定のリストでは省かれます。
+図ではこのほかの ~GTASKS-PARENT~ 、 ~GTASKS-COMPLETED~ 、 ~GTASKS-DELETED~ 、 ~GTASKS-HIDDEN~ を省きました。

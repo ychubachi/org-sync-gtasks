@@ -6,6 +6,8 @@
 Org の TODO リストを Google Tasks（Google ToDo リスト）と同期する Emacs パッケージです。
 
 * 使い方
+したいことごとの手順は、 [[file:docs/manual.ja.org][ユーザーマニュアル]] にまとめてあります。
+
 はじめて使うときは、先に「設定」を済ませてください。
 
 次のコマンドがあります。
@@ -19,7 +21,7 @@ Org の TODO リストを Google Tasks（Google ToDo リスト）と同期する
 =M-x org-sync-gtasks= を実行すると、これらを選べるメニューが開きます。キーを1つ割り当てておけば、すべてのコマンドを使えます。
 
 #+begin_src emacs-lisp
-  (global-set-key (kbd "C-c g") #'org-sync-gtasks)
+  (global-set-key (kbd "C-c t") #'org-sync-gtasks)
 #+end_src
 
 ** 見出しを同期する
@@ -146,6 +148,8 @@ Emacs 28.2 以降が必要です。
 - タスクを別のリストへ移す機能はありません。Google Tasks 側で移した場合の動作は、タスクの ID が保たれるかどうかによって変わります。
 
 * 開発
+内部の動作を説明する UML 図は [[file:docs/architecture.ja.org][docs/architecture.ja.org]] にあります。
+
 依存パッケージの管理には [[https://github.com/cask/cask][Cask]] を使っています。Cask をインストールしてから、次を実行してください。
 
 #+begin_src sh
